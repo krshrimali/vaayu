@@ -454,8 +454,20 @@ pub fn draw(frame: &mut [Vec<u8>], ed: &Editor, s: &Strip) -> io::Result<()> {
         }
     };
     if s.focused {
-        if let Some(g) = ed.git.as_ref() {
-            for (&line, sign) in &g.signs {
+        // While a review is open (`:pr`/`:branch`/`:worktrees`/
+        // `:reviewstart`), the working tree is usually clean against
+        // `HEAD` -- the PR's commits are all committed -- so the ordinary
+        // `ed.git` gutter has nothing to show. The review's own diff
+        // against its base (`ed.review_diff`) is what actually answers
+        // "where is the diff", so it takes priority whenever this buffer
+        // is one of the review's files; otherwise fall back to `ed.git`
+        // so normal-mode minimap behavior is unchanged.
+        let signs = ed
+            .review_diff(b.id)
+            .map(|d| &d.gutter.signs)
+            .or_else(|| ed.git.as_ref().map(|g| &g.signs));
+        if let Some(signs) = signs {
+            for (&line, sign) in signs {
                 let v = match sign {
                     crate::gitdiff::Sign::Removed => 1,
                     crate::gitdiff::Sign::Added => 2,

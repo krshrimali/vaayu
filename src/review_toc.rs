@@ -902,6 +902,42 @@ impl Editor {
         }
     }
 
+    /// `:reviewcommits`: the commits between the review's base and `HEAD`
+    /// -- its own "Commits" tab. Enter on one runs `git show` on it
+    /// (`:gitlog`'s own `_vaayu_git_show_commit`), the closest existing
+    /// view to GitHub's per-commit diff.
+    pub fn review_commits(&mut self) {
+        let Some(toc) = self.review_toc.as_ref() else {
+            self.set_message("No review screen — :reviewstart opens one");
+            return;
+        };
+        let root = toc.root.clone();
+        let base = toc.base.clone();
+        let short = toc.short_base().to_string();
+        match crate::git_tools::run(
+            &root,
+            &["log", "--oneline", "--no-color", &format!("{base}..HEAD")],
+        ) {
+            Ok(text) if !text.trim().is_empty() => {
+                let entries = text
+                    .lines()
+                    .filter_map(|line| {
+                        let hash = line.split_whitespace().next()?;
+                        let mut e = Entry::text(line);
+                        e.action = Some(serde_json::json!({"_vaayu_git_show_commit": hash}));
+                        Some(e)
+                    })
+                    .collect();
+                self.show_results(Results::new(
+                    format!("Commits since {short} — Enter shows one's diff"),
+                    entries,
+                ));
+            }
+            Ok(_) => self.set_message(format!("No commits since {short}")),
+            Err(e) => self.set_message(e),
+        }
+    }
+
     /// Opens (or moves) the `:reviewsplit` pane onto the file the review
     /// screen currently has open, replacing its content when it already
     /// shows a different one. False, with a message, when there is no file

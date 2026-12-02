@@ -32,6 +32,9 @@ Reviewed against `4f1b81d` on 2026-10-08. The tables cover every entry in [the E
 | `:ghthreads` | GitHub PR review threads as jumpable results |
 | `:ghchecks` | GitHub PR CI checks; Enter opens a job's log |
 | `:ghissues` | GitHub issues; Enter shows one |
+| `:prs` | GitHub pull requests with gh-style filters (author:/label:/base:/search:/draft:); Enter reviews one in a worktree |
+| `:pr` | Review a GitHub PR in its own worktree (default: current branch's); creates the worktree if needed |
+| `:branch` | Review a branch in its own worktree, creating the worktree (and the branch, from HEAD) if needed |
 | `:claude` | Start/toggle a long-lived Claude terminal session |
 | `:codex` | Start/toggle a long-lived Codex terminal session |
 | `:agent` | Start/toggle a long-lived agent terminal session by name |
@@ -69,6 +72,8 @@ Reviewed against `4f1b81d` on 2026-10-08. The tables cover every entry in [the E
 | `:reviewfocus` | Dim the lines a change left alone: on, off or toggle |
 | `:reviewcopy` | Copy the open review comments as an agent prompt (all: every comment) |
 | `:reviewhunk` | The change at the cursor against the review base, removed lines too |
+| `:reviewsplit` | Toggle a pane beside the file showing its content at the review base |
+| `:reviewcommits` | Commits since the review base; Enter shows one's diff (GitHub's Commits tab) |
 | `:worktrees` | Git worktrees and what each was made for; Enter reviews one |
 | `:sessionsave` | Save the current tab/window layout |
 | `:sessionload` | Restore the last saved session |
