@@ -15363,7 +15363,10 @@ fn ctrl_w_onto_the_reviewsplit_pane_keeps_the_line_you_were_on() {
     let root = crate::files::identity(&temp());
     git_in(&root, &["init", "-q"]);
     git_in(&root, &["config", "user.name", "Vaayu test"]);
-    git_in(&root, &["config", "user.email", "vaayu-test@example.invalid"]);
+    git_in(
+        &root,
+        &["config", "user.email", "vaayu-test@example.invalid"],
+    );
     let lines: Vec<String> = (0..300).map(|i| format!("line {i}")).collect();
     std::fs::write(root.join("a.txt"), lines.join("\n") + "\n").unwrap();
     git_in(&root, &["add", "."]);
@@ -15388,11 +15391,18 @@ fn ctrl_w_onto_the_reviewsplit_pane_keeps_the_line_you_were_on() {
     e.feed_key(Key::Ctrl('w'));
     keys(&mut e, "l");
     draw_frame(&mut e);
-    assert!(e.windows[e.active_window].review_split, "focus is on the split");
+    assert!(
+        e.windows[e.active_window].review_split,
+        "focus is on the split"
+    );
     assert_eq!(e.cursor().0, 199);
     assert_eq!(e.buf().top_line, edit_top);
     draw_frame(&mut e);
-    let edit = e.windows.iter().position(|w| !w.review_split && !w.review_toc).unwrap();
+    let edit = e
+        .windows
+        .iter()
+        .position(|w| !w.review_split && !w.review_toc)
+        .unwrap();
     assert_eq!(e.windows[edit].top, edit_top, "the edit pane stays put");
 
     // Moving in the split carries the edit pane's cursor along, so
