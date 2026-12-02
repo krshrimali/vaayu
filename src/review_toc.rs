@@ -244,9 +244,11 @@ impl ReviewToc {
                 (" ".into(), Role::Muted),
                 (format!("−{removed}"), Role::Removed),
             ]);
-            // A few lines of what the change is for, when a worktree record
-            // says, wrapped to the pane.
-            let room = height.saturating_sub(8).min(3);
+            // What the change is for, when a worktree record says, wrapped
+            // to the pane. All of it, as long as a few file rows still fit
+            // below (badge, stats, rule and footer take four rows).
+            let keep = 4 + n.clamp(1, 5);
+            let room = height.saturating_sub(keep);
             let wrapped = wrap(&self.description, width.saturating_sub(2));
             for line in wrapped.iter().take(room) {
                 header.push(vec![(format!(" {line}"), Role::Muted)]);
@@ -266,7 +268,7 @@ impl ReviewToc {
                 (" ".into(), Role::Muted),
                 (format!("−{removed}"), Role::Removed),
                 (
-                    "  Enter open · v viewed · m move · ? keys".into(),
+                    "  Enter open · b split · q hide (,rt back) · ? keys".into(),
                     Role::Muted,
                 ),
             ]);
@@ -277,7 +279,7 @@ impl ReviewToc {
         let header = header.into_iter().take(height).collect::<Vec<_>>();
         let footer = (self.side.vertical() && height >= header.len() + 4).then(|| {
             vec![(
-                " Enter open · v viewed · m move · ? keys".to_string(),
+                " Enter open · b split · q hide (,rt back) · ? keys".to_string(),
                 Role::Muted,
             )]
         });
@@ -729,11 +731,11 @@ impl Editor {
             toc.side = old.side;
             toc.width = old.width;
             toc.height = old.height;
-            toc.split = old.split;
             if old.base == base {
                 toc.viewed = old.viewed;
             }
         }
+        toc.split = self.review_split_pref;
         toc.title = title;
         toc.description = record
             .as_ref()
@@ -890,15 +892,19 @@ impl Editor {
         if let Some(t) = self.review_toc.as_mut() {
             t.split = on;
         }
+        self.review_split_pref = on;
         if on {
             if self.open_review_split() {
                 self.set_message(
-                    "Split view on — the other pane shows the file at the review base",
+                    "Split view on (default for reviews until vaayu exits) — the other pane \
+                     shows the file at the review base · ,rb back to unified",
                 );
             }
         } else {
             self.close_review_split();
-            self.set_message("Split view off — ,rb turns it back on");
+            self.set_message(
+                "Unified view (default for reviews until vaayu exits) — ,rb for split view",
+            );
         }
     }
 
@@ -1114,6 +1120,9 @@ impl Editor {
             return;
         };
         self.remember_toc_size(idx);
+        if self.review_toc.is_some() {
+            self.set_message("Review contents hidden — ,rt shows them again");
+        }
         let back = self
             .review_toc
             .as_ref()
@@ -1739,9 +1748,11 @@ pub fn handle_key(ed: &mut Editor, key: Key) {
         Key::Char('m') => ed.review_toc_move(""),
         Key::Char('c') | Key::Char('y') => ed.review_copy(""),
         Key::Char('C') => ed.comments_results(),
+        Key::Char('b') => ed.review_split_set(""),
         Key::Char('?') => ed.set_message(
             "Review contents: j/k move · Enter/o open · p/Tab open, stay here · v viewed · \
-             f dim on/off · m move pane · r refresh · c copy comments · C comment list · q close",
+             b split/unified (,rb) · f dim on/off · m move pane · r refresh · c copy comments · \
+             C comment list · q hide (,rt shows it again)",
         ),
         Key::Char(':') => ed.enter_command(crate::mode::CommandKind::Ex),
         Key::Char('q') | Key::Esc => ed.close_review_toc_pane(),
@@ -1799,6 +1810,36 @@ mod tests {
             seen,
             [TocSide::Bottom, TocSide::Right, TocSide::Top, TocSide::Left]
         );
+    }
+
+    #[test]
+    fn description_wraps_in_full_while_file_rows_fit() {
+        let mut toc = ReviewToc::new(
+            PathBuf::from("/r"),
+            "0123456789".into(),
+            Vec::new(),
+            TocSide::Left,
+        );
+        toc.description = "word ".repeat(60).trim().to_string();
+        let layout = toc.layout(30, 40);
+        let text: String = layout
+            .header
+            .iter()
+            .flatten()
+            .map(|(s, _)| s.as_str())
+            .collect();
+        assert!(!text.contains('…'), "{text:?}");
+        assert_eq!(text.matches("word").count(), 60);
+        assert!(layout.body >= 1);
+        // A pane too short for all of it still marks the cut.
+        let short = toc.layout(30, 12);
+        let text: String = short
+            .header
+            .iter()
+            .flatten()
+            .map(|(s, _)| s.as_str())
+            .collect();
+        assert!(text.contains('…'), "{text:?}");
     }
 
     #[test]

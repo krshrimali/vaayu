@@ -354,6 +354,10 @@ pub struct Editor {
     /// while its pane is closed, and the focus mode's per-buffer diffs.
     pub review_toc: Option<crate::review_toc::ReviewToc>,
     pub review_focus: crate::review_toc::ReviewFocus,
+    /// Whether review screens open with `:reviewsplit` on. Follows the last
+    /// `,rb` / `:reviewsplit` for the rest of the session, so turning the
+    /// split view on once makes it the default until the editor exits.
+    pub review_split_pref: bool,
     /// `textDocument/documentHighlight` results: every occurrence of the
     /// symbol under the cursor at request time, as `(line1, col1, line2,
     /// col2)` char ranges in `document_highlights_buffer`. Painted as a
@@ -822,6 +826,7 @@ impl Editor {
             outline: None,
             review_toc: None,
             review_focus: Default::default(),
+            review_split_pref: false,
             document_highlights: Vec::new(),
             document_highlights_buffer: None,
             document_highlights_edit_seq: 0,

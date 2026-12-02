@@ -14517,7 +14517,7 @@ fn reviewsplit_shows_the_base_content_beside_the_file_scroll_bound_and_is_option
 
     // The bare toggle turns a currently-on preference off, closing the pane.
     crate::command::run_ex(&mut e, "reviewsplit");
-    assert!(e.message.contains("Split view off"), "{}", e.message);
+    assert!(e.message.contains("Unified view"), "{}", e.message);
     assert!(!e.review_toc.as_ref().unwrap().split);
     assert!(!e.windows.iter().any(|w| w.review_split));
     assert!(e.diff_buffers.is_empty());
@@ -14526,6 +14526,23 @@ fn reviewsplit_shows_the_base_content_beside_the_file_scroll_bound_and_is_option
     crate::command::run_ex(&mut e, "reviewsplit on");
     crate::command::run_ex(&mut e, "reviewstop");
     assert!(!e.windows.iter().any(|w| w.review_split));
+
+    // Split view stays the default for the session: the next review screen
+    // opens split, and `b` in the contents pane flips it back to unified.
+    crate::command::run_ex(&mut e, &format!("reviewstart {base}"));
+    assert!(e.review_toc.as_ref().unwrap().split, "remembered");
+    assert!(e.windows.iter().any(|w| w.review_split));
+    let i = e.windows.iter().position(|w| w.review_toc).unwrap();
+    e.focus_window(i);
+    keys(&mut e, "b");
+    assert!(!e.review_split_pref);
+    assert!(!e.windows.iter().any(|w| w.review_split));
+    crate::command::run_ex(&mut e, "reviewstop");
+    crate::command::run_ex(&mut e, &format!("reviewstart {base}"));
+    assert!(
+        !e.review_toc.as_ref().unwrap().split,
+        "unified remembered too"
+    );
     std::fs::remove_dir_all(root).ok();
 }
 
@@ -14575,6 +14592,7 @@ fn review_contents_move_between_edges_and_open_files_on_click() {
     keys(&mut e, "q");
     assert!(!e.windows.iter().any(|w| w.review_toc));
     assert!(e.review_toc.is_some(), "the screen's state is kept");
+    assert!(e.message.contains(",rt shows them again"), "{}", e.message);
     keys(&mut e, ",rt");
     assert!(e.active_review_toc());
     std::fs::remove_dir_all(root).ok();

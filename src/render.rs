@@ -16,7 +16,7 @@ use crossterm::{
 };
 use std::io::{self, Write};
 use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthStr;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 #[derive(Clone, Debug)]
 struct Glyph {
     cell: usize,
@@ -313,6 +313,50 @@ fn clip_tab(text: &str, width: usize, tab: usize) -> String {
     }
     s
 }
+/// Wraps each line of `text` to `width` cells at spaces (mid-word only
+/// when a word is wider than the line), keeping blank lines and leading
+/// indentation; continuation rows get a two-space indent.
+fn wrap_detail(text: &str, width: usize) -> Vec<String> {
+    let width = width.max(8);
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let mut rest = line;
+        let mut first = true;
+        loop {
+            let indent = if first { "" } else { "  " };
+            let avail = width - indent.len();
+            let mut cells = 0;
+            let mut cut = rest.len();
+            let mut last_space = None;
+            for (i, c) in rest.char_indices() {
+                let w = UnicodeWidthChar::width(c).unwrap_or(0);
+                if cells + w > avail {
+                    cut = i;
+                    break;
+                }
+                if c == ' ' && i > 0 {
+                    last_space = Some(i);
+                }
+                cells += w;
+            }
+            if cut == rest.len() {
+                out.push(format!("{indent}{rest}"));
+                break;
+            }
+            let at = last_space
+                .filter(|&s| s > 0)
+                .unwrap_or(cut.max(rest.chars().next().map_or(1, char::len_utf8)));
+            out.push(format!("{indent}{}", rest[..at].trim_end()));
+            rest = rest[at..].trim_start();
+            first = false;
+            if rest.is_empty() {
+                break;
+            }
+        }
+    }
+    out
+}
+
 fn pad(text: &str, width: usize) -> String {
     pad_tab(text, width, 4)
 }
@@ -4382,7 +4426,14 @@ fn draw_results(
         if r.is_task_list() || r.review.is_some() || r.tall_detail {
             r.entries
                 .get(r.cursor)
-                .map(|e| e.detail.lines().count() + usize::from(r.review.is_some()))
+                .map(|e| {
+                    let lines = if r.tall_detail {
+                        wrap_detail(&e.detail, width.saturating_sub(2)).len()
+                    } else {
+                        e.detail.lines().count()
+                    };
+                    lines + usize::from(r.review.is_some())
+                })
                 .map(|n| n.saturating_sub(1))
                 .unwrap_or(0)
                 .clamp(4, (height.saturating_sub(4) / 2).max(4))
@@ -4520,8 +4571,15 @@ fn draw_results(
             let metadata_lines = usize::from(r.entries.get(r.cursor).is_some_and(|entry| {
                 crate::task_tracker::TaskTarget::from_result(entry).is_some()
             }));
-            for (i, line) in detail
-                .lines()
+            // Tall detail panes (`:worktrees` descriptions) wrap long lines
+            // instead of clipping them at the right edge.
+            let lines: Vec<String> = if r.tall_detail {
+                wrap_detail(detail, width.saturating_sub(2))
+            } else {
+                detail.lines().map(str::to_string).collect()
+            };
+            for (i, line) in lines
+                .iter()
                 .skip(metadata_lines)
                 .take(content_rows)
                 .enumerate()
@@ -6235,6 +6293,17 @@ pub fn locate_click(
 }
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn wrap_detail_wraps_at_spaces_and_keeps_blank_lines() {
+        let out = wrap_detail("alpha beta gamma delta\n\nPath:    /x", 12);
+        assert_eq!(out, ["alpha beta", "  gamma", "  delta", "", "Path:    /x"]);
+        assert_eq!(
+            wrap_detail("abcdefghijklmnop", 8),
+            ["abcdefgh", "  ijklmn", "  op"]
+        );
+    }
+
     use super::*;
 
     fn render_row(bg: Color) -> Vec<u8> {

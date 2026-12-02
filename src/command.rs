@@ -4045,7 +4045,11 @@ fn close_pane_and_its_buffer(ed: &mut Editor) {
     let is_editing_pane =
         pane.terminal.is_none() && !pane.file_tree && !pane.outline && !pane.review_toc;
     // The active pane's record can lag behind `:e`/`:b` in it; `cur` is live.
-    let removed_id = if is_editing_pane { ed.buf().id } else { pane.buffer };
+    let removed_id = if is_editing_pane {
+        ed.buf().id
+    } else {
+        pane.buffer
+    };
     let shown_elsewhere = ed
         .windows
         .iter()
