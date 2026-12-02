@@ -574,7 +574,35 @@ impl Editor {
             Err(e) => self.set_message(e),
         }
     }
+}
 
+/// Local branches and `origin/*` remote branches (short names, `origin/`
+/// kept so a not-yet-local branch is still offered), deduplicated and
+/// sorted -- `:branch`'s own command-line completion.
+pub fn branch_names(root: &Path) -> Vec<String> {
+    let Ok(text) = run(
+        root,
+        &[
+            "for-each-ref",
+            "--format=%(refname:short)",
+            "refs/heads",
+            "refs/remotes",
+        ],
+    ) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = text
+        .lines()
+        .map(str::trim)
+        .filter(|n| !n.is_empty() && *n != "origin/HEAD")
+        .map(str::to_string)
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+impl Editor {
     /// Checks out `name`, refusing first if any buffer has unsaved
     /// edits (a checkout can silently change what's on disk under an
     /// open buffer). Reloads every open buffer afterward so none
@@ -689,5 +717,46 @@ impl Editor {
     }
     pub fn git_fetch(&mut self) {
         self.git_remote_op("fetch");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn branch_names_lists_local_and_remote_without_origin_head() {
+        let root = std::env::temp_dir().join(format!("vaayu-gw-branches-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .current_dir(&root)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        git(&["init", "-q"]);
+        git(&["config", "user.name", "Vaayu test"]);
+        git(&["config", "user.email", "vaayu-test@example.invalid"]);
+        std::fs::write(root.join("f.txt"), "one\n").unwrap();
+        git(&["add", "f.txt"]);
+        git(&["commit", "-qm", "initial"]);
+        git(&["branch", "feature-x"]);
+        git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        git(&[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/main",
+        ]);
+        let names = branch_names(&root);
+        assert!(names.contains(&"feature-x".to_string()));
+        assert!(names.contains(&"origin/main".to_string()));
+        assert!(!names.contains(&"origin/HEAD".to_string()));
+        std::fs::remove_dir_all(root).ok();
     }
 }

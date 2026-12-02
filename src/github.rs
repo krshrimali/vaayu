@@ -27,6 +27,11 @@ pub enum GhDone {
     Imported(Result<(u64, String, Vec<Value>), String>),
     /// A finished write (`:reviewpublish`): the message, and a link to copy.
     Posted(Result<(String, String), String>),
+    /// `:pr`/`:branch`: a worktree is ready at this path -- switch into it
+    /// and open its review (same as Enter on a `:worktrees` row). Reuses
+    /// this job slot even for `:branch`, which never calls `gh`, so the
+    /// two can't race each other into the same worktree at once.
+    WorktreeReady(Result<PathBuf, String>),
 }
 pub struct GhTask {
     pub(crate) receiver: mpsc::Receiver<GhDone>,
@@ -259,6 +264,75 @@ fn resolve_pr(root: &Path, number: Option<u64>) -> Result<u64, String> {
     v["number"]
         .as_u64()
         .ok_or_else(|| "GitHub: no pull request for the current branch".to_string())
+}
+
+/// `:pr`'s worker: resolves the PR, reuses its branch's worktree if one is
+/// already checked out somewhere, else creates `code-reviews/pr-<n>/` and
+/// runs `gh pr checkout` inside *that* directory -- never in `main_root` --
+/// then writes the `code-reviews/pr-<n>.json` record `:reviewstart` reads
+/// for its base and title. Runs off the main thread (network + git).
+fn prepare_pr_worktree(main_root: &Path, number: Option<u64>) -> Result<PathBuf, String> {
+    let n = resolve_pr(main_root, number)?;
+    let pr = gh_json(
+        main_root,
+        &[
+            "pr",
+            "view",
+            &n.to_string(),
+            "--json",
+            "number,title,body,headRefName,baseRefName,url",
+        ],
+        false,
+    )?;
+    let head_ref = pr["headRefName"].as_str().unwrap_or("").to_string();
+    if let Some(path) = crate::worktrees::worktree_for_branch(main_root, &head_ref) {
+        // `gh pr checkout` can reset a branch to match the remote; running
+        // it in `main_root` is exactly the mutation `:pr` promises not to
+        // make, so when the main checkout is already on this branch, just
+        // review it as it stands -- a worktree can't check out a branch
+        // that's already checked out elsewhere anyway (Git refuses that
+        // outright), so there is no dedicated worktree to switch into.
+        if crate::files::identity(&path) != crate::files::identity(main_root) {
+            gh(&path, &["pr", "checkout", &n.to_string()], false)?;
+        }
+        return Ok(path);
+    }
+    let slug = format!("pr-{n}");
+    let path = crate::worktrees::new_worktree_path(main_root, &slug);
+    crate::worktrees::ensure_detached_worktree(main_root, &path, "HEAD")?;
+    gh(&path, &["pr", "checkout", &n.to_string()], false)?;
+    let base_ref = pr["baseRefName"].as_str().unwrap_or("").to_string();
+    // Best-effort: a missing or stale `origin/<base_ref>` just means the
+    // record's `base` stays empty and `:reviewstart` falls back to its own
+    // `default_base` heuristic, not a hard failure.
+    let _ = crate::git_tools::run(&path, &["fetch", "origin", &base_ref]);
+    let base = crate::git_tools::run(
+        &path,
+        &["merge-base", "HEAD", &format!("origin/{base_ref}")],
+    )
+    .unwrap_or_default()
+    .trim()
+    .to_string();
+    crate::worktrees::write_record(
+        main_root,
+        &crate::worktrees::Record {
+            version: 1,
+            worktree: format!("{}/{slug}", crate::worktrees::RECORDS_DIR),
+            slug,
+            title: format!("PR #{n}: {}", pr["title"].as_str().unwrap_or("")),
+            description: pr["body"].as_str().unwrap_or("").trim().to_string(),
+            branch: head_ref,
+            base,
+            base_ref,
+            status: "in-progress".to_string(),
+            created_at: crate::review_store::now(),
+            updated_at: crate::review_store::now(),
+            agent: "gh".to_string(),
+            notes: pr["url"].as_str().unwrap_or("").to_string(),
+            ..Default::default()
+        },
+    )?;
+    Ok(path)
 }
 
 fn login(v: &Value) -> &str {
@@ -622,6 +696,139 @@ fn list_state(arg: &str) -> &'static str {
     }
 }
 
+/// `:prs`' filters: a bare leading word is the state (open|closed|merged|
+/// all, like `:ghprs`'s own argument); any `key:value` token after it maps
+/// onto one of `gh pr list`'s own flags, so the same vocabulary `gh`
+/// documents works here (`author:`, `label:`, `assignee:`, `base:`,
+/// `search:"..."`, `draft:true`), rather than a bespoke filter language.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PrFilter {
+    pub state: String,
+    pub author: Option<String>,
+    pub label: Option<String>,
+    pub assignee: Option<String>,
+    pub base: Option<String>,
+    pub search: Option<String>,
+    pub draft: bool,
+}
+
+/// Splits `arg` on whitespace, keeping a `"..."`-quoted value (so
+/// `search:"fix crash"` is one token) together.
+fn split_filter_tokens(arg: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut quoted = false;
+    for c in arg.chars() {
+        match c {
+            '"' => quoted = !quoted,
+            c if c.is_whitespace() && !quoted => {
+                if !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                }
+            }
+            c => cur.push(c),
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+pub fn parse_pr_filter(arg: &str) -> PrFilter {
+    let mut f = PrFilter {
+        state: "open".to_string(),
+        ..Default::default()
+    };
+    for tok in split_filter_tokens(arg) {
+        match tok.split_once(':') {
+            Some(("author", v)) => f.author = Some(v.to_string()),
+            Some(("label", v)) => f.label = Some(v.to_string()),
+            Some(("assignee", v)) => f.assignee = Some(v.to_string()),
+            Some(("base", v)) => f.base = Some(v.to_string()),
+            Some(("search", v)) => f.search = Some(v.to_string()),
+            Some(("state", v)) => f.state = list_state(v).to_string(),
+            Some(("draft", v)) => f.draft = v == "true",
+            _ => f.state = list_state(&tok).to_string(),
+        }
+    }
+    f
+}
+
+impl PrFilter {
+    fn gh_args(&self) -> Vec<String> {
+        let mut a: Vec<String> = [
+            "pr",
+            "list",
+            "--state",
+            &self.state,
+            "--limit",
+            "100",
+            "--json",
+            "number,title,author,headRefName,isDraft,state,reviewDecision",
+        ]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+        for (flag, value) in [
+            ("--author", &self.author),
+            ("--label", &self.label),
+            ("--assignee", &self.assignee),
+            ("--base", &self.base),
+            ("--search", &self.search),
+        ] {
+            if let Some(v) = value {
+                a.push(flag.to_string());
+                a.push(v.clone());
+            }
+        }
+        if self.draft {
+            a.push("--draft".to_string());
+        }
+        a
+    }
+
+    /// How the filter reads back as `:prs` arguments -- the list's title,
+    /// and the prefill for its "Refine filters…" row.
+    pub fn to_arg_string(&self) -> String {
+        let mut parts = vec![self.state.clone()];
+        for (key, value) in [
+            ("author", &self.author),
+            ("label", &self.label),
+            ("assignee", &self.assignee),
+            ("base", &self.base),
+        ] {
+            if let Some(v) = value {
+                parts.push(format!("{key}:{v}"));
+            }
+        }
+        if let Some(v) = &self.search {
+            parts.push(format!("search:\"{v}\""));
+        }
+        if self.draft {
+            parts.push("draft:true".to_string());
+        }
+        parts.join(" ")
+    }
+}
+
+/// `:prs` rows -- the same fields as `pr_list_entries`, but Enter switches
+/// into (creating if needed) a worktree and reviews the PR there, rather
+/// than showing its read-only overview.
+pub fn pr_review_entries(list: &Value) -> Vec<Entry> {
+    let mut entries = pr_list_entries(list);
+    for e in &mut entries {
+        if let Some(n) = e
+            .action
+            .take()
+            .and_then(|a| a.get("_vaayu_gh_pr").and_then(Value::as_u64))
+        {
+            e.action = Some(serde_json::json!({ "_vaayu_pr_review": n }));
+        }
+    }
+    entries
+}
+
 impl Editor {
     /// Reads may replace earlier reads. A checkout must retain its completion
     /// receiver so buffers are refreshed after the working tree changes.
@@ -677,6 +884,64 @@ impl Editor {
                     )
                 }),
             )
+        });
+    }
+
+    /// `:prs [state] [key:value ...]`: pull requests filtered the way `gh
+    /// pr list` itself understands (`author:`, `label:`, `assignee:`,
+    /// `base:`, `search:"..."`, `draft:true`, plus a bare `open`/`closed`/
+    /// `merged`/`all`); Enter reviews one in its own worktree. The first
+    /// row reopens the command line with the current filters to edit.
+    pub fn gh_prs_review(&mut self, arg: &str) {
+        let filter = parse_pr_filter(arg);
+        let shown = filter.to_arg_string();
+        self.gh_spawn("Reading pull requests…", move |root| {
+            let args = filter.gh_args();
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            show(gh_json(&root, &args, false).map(|v| {
+                let mut entries = vec![{
+                    let mut e = Entry::text("✎ Refine filters…");
+                    e.action =
+                        Some(serde_json::json!({"_vaayu_prefill_ex": format!(":prs {shown} ")}));
+                    e
+                }];
+                entries.extend(pr_review_entries(&v));
+                Results::new(
+                    format!("GitHub pull requests — {shown} — Enter reviews one"),
+                    entries,
+                )
+            }))
+        });
+    }
+
+    /// `:pr [N]`: ensures a worktree for PR `N` (default: the current
+    /// branch's PR) exists -- the first time, by running `gh pr checkout`
+    /// inside a freshly created worktree rather than the current one, so
+    /// nothing about the repository's current state changes -- then
+    /// switches into it and opens the review screen (files changed,
+    /// comments, `:reviewsplit`, `:reviewcommits`, same as `:worktrees`).
+    pub fn pr_review(&mut self, number: Option<u64>) {
+        if self.gh_task.as_ref().is_some_and(|t| t.checkout) {
+            self.set_message("A checkout is already in progress — wait before starting another");
+            return;
+        }
+        let main_root = self.project_root.clone();
+        let (tx, rx) = mpsc::channel();
+        self.gh_task = Some(GhTask {
+            receiver: rx,
+            checkout: true,
+            ready: None,
+        });
+        self.progress
+            .begin("gh", "gh", "Preparing a PR worktree", None);
+        self.set_message(match number {
+            Some(n) => format!("Preparing a worktree for PR #{n}…"),
+            None => "Preparing a worktree for the current branch's PR…".to_string(),
+        });
+        std::thread::spawn(move || {
+            let _ = tx.send(GhDone::WorktreeReady(prepare_pr_worktree(
+                &main_root, number,
+            )));
         });
     }
 
@@ -1183,6 +1448,13 @@ impl Editor {
                     Err(e) => self.set_message(e),
                 }
             }
+            GhDone::WorktreeReady(result) => {
+                self.progress.finish("gh", result.is_ok());
+                match result {
+                    Ok(path) => self.open_worktree_review(&path),
+                    Err(e) => self.set_message(e),
+                }
+            }
         }
         true
     }
@@ -1207,6 +1479,47 @@ impl Editor {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn pr_filter_parses_state_and_key_value_tokens_with_quoted_search() {
+        let f = parse_pr_filter(r#"closed author:ann label:bug search:"fix crash" draft:true"#);
+        assert_eq!(f.state, "closed");
+        assert_eq!(f.author, Some("ann".to_string()));
+        assert_eq!(f.label, Some("bug".to_string()));
+        assert_eq!(f.search, Some("fix crash".to_string()));
+        assert!(f.draft);
+        assert_eq!(f.assignee, None);
+    }
+
+    #[test]
+    fn pr_filter_defaults_to_open_and_round_trips_through_arg_string() {
+        let f = parse_pr_filter("");
+        assert_eq!(f.state, "open");
+        assert_eq!(f.to_arg_string(), "open");
+        let f = parse_pr_filter("base:main assignee:bob");
+        assert_eq!(f.to_arg_string(), "open assignee:bob base:main");
+    }
+
+    #[test]
+    fn pr_filter_gh_args_include_every_set_flag() {
+        let f = parse_pr_filter("all author:ann base:main search:\"x y\" draft:true");
+        let args = f.gh_args();
+        assert!(args.contains(&"--author".to_string()));
+        assert!(args.contains(&"ann".to_string()));
+        assert!(args.contains(&"--base".to_string()));
+        assert!(args.contains(&"--search".to_string()));
+        assert!(args.contains(&"x y".to_string()));
+        assert!(args.contains(&"--draft".to_string()));
+        assert_eq!(args[3], "all");
+    }
+
+    #[test]
+    fn pr_review_entries_swap_the_overview_action_for_the_review_one() {
+        let v = json!([{"number": 7, "title": "Fix", "author": {"login": "ann"},
+            "headRefName": "fix", "isDraft": false, "state": "OPEN", "reviewDecision": ""}]);
+        let e = pr_review_entries(&v);
+        assert_eq!(e[0].action, Some(json!({"_vaayu_pr_review": 7})));
+    }
 
     #[test]
     fn publish_puts_only_lines_inside_one_hunk_inline() {

@@ -147,6 +147,36 @@ comments, each with its place, the code it is on and its thread, under a short
 instruction to address them and answer per comment number, ready to paste into
 the agent. `:reviewcopy all` includes resolved comments.
 
+### Reviewing a GitHub PR or a branch
+
+`:pr [N]` (default: the current branch's PR) and `:branch <name>` give PRs
+and branches the same worktree-isolated review `:worktrees` gives an agent's
+change, without touching the current checkout: the first time, `:pr` creates
+`code-reviews/pr-<N>/` and runs `gh pr checkout` *inside it* (never in the
+main worktree), and `:branch` creates `code-reviews/branch-<name>/`, attaching
+an existing local or `origin/<name>` branch or, if the branch exists nowhere
+yet, creating it from `HEAD`. Either way vaayu writes the same kind of record
+`:worktrees` already reads, switches into the worktree and opens the review
+screen (`:reviewstart`) on it, so the files changed, comments, `,rc`,
+`:reviewsplit` and the rest of the review screen above all work unchanged. A
+repeat `:pr`/`:branch` for the same PR or branch reuses its worktree (and
+re-runs `gh pr checkout` to pick up new commits) instead of making a second
+one. Because the worktree is a real checkout, editing a file in it is an
+ordinary edit, not a read-only preview.
+
+`:prs [state] [key:value ...]` lists pull requests with `gh pr list`'s own
+filter vocabulary (`author:`, `label:`, `assignee:`, `base:`,
+`search:"..."`, `draft:true`, plus a bare `open`/`closed`/`merged`/`all`);
+its first row, "✎ Refine filters…", reopens the command line with the
+current filters to edit. Enter on a PR runs `:pr` on it.
+
+`:branch` completes branch names on the command line (local and
+`origin/*`, Tab/Ctrl-N as usual). `:reviewcommits` lists the commits since
+the review's base -- GitHub's "Commits" tab -- Enter shows one with `git
+show`. While a review is open, the minimap highlights lines changed since
+the review's base (not just uncommitted ones), so a PR whose commits are
+already committed still shows where the diff is.
+
 ## Personal task tracker
 
 `:today` / `:taskview` opens today's editable task document; `:ystd`,

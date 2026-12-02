@@ -615,6 +615,17 @@ fn compute_cmdline_candidates(ed: &Editor) -> Vec<String> {
                     .map(|s| format!("{}{s}", &line[..=sp]))
                     .collect();
             }
+            if cmd == "branch" {
+                let sp = line.rfind(' ').unwrap();
+                let prefix = &line[sp + 1..];
+                let mut v: Vec<String> = crate::gitworkspace::branch_names(&ed.project_root)
+                    .into_iter()
+                    .filter(|b| b.starts_with(prefix))
+                    .map(|b| format!("{}{b}", &line[..=sp]))
+                    .collect();
+                v.sort();
+                return v;
+            }
             let dirs_only = matches!(cmd, "cd" | "chdir");
             if !dirs_only && !is_path_command(cmd) {
                 return Vec::new();
@@ -903,6 +914,18 @@ pub const EX_COMMANDS: &[(&str, &str)] = &[
     ("ghchecks", "GitHub PR CI checks; Enter opens a job's log"),
     ("ghissues", "GitHub issues; Enter shows one"),
     (
+        "prs",
+        "GitHub pull requests with gh-style filters (author:/label:/base:/search:/draft:); Enter reviews one in a worktree",
+    ),
+    (
+        "pr",
+        "Review a GitHub PR in its own worktree (default: current branch's); creates the worktree if needed",
+    ),
+    (
+        "branch",
+        "Review a branch in its own worktree, creating the worktree (and the branch, from HEAD) if needed",
+    ),
+    (
         "claude",
         "Start/toggle a long-lived Claude terminal session",
     ),
@@ -997,6 +1020,10 @@ pub const EX_COMMANDS: &[(&str, &str)] = &[
     (
         "reviewsplit",
         "Toggle a pane beside the file showing its content at the review base",
+    ),
+    (
+        "reviewcommits",
+        "Commits since the review base; Enter shows one's diff (GitHub's Commits tab)",
     ),
     (
         "worktrees",
@@ -1516,6 +1543,12 @@ pub fn run_ex(ed: &mut Editor, raw: &str) {
             }
         }
         "ghissues" => ed.gh_issue_list(rest),
+        "prs" => ed.gh_prs_review(rest),
+        "pr" => match crate::github::parse_pr_arg(rest) {
+            Ok(number) => ed.pr_review(number),
+            Err(e) => ed.set_message(format!("Usage: :pr <number> — {e}")),
+        },
+        "branch" => ed.branch_review(rest),
         "claude" => ed.toggle_agent_session("claude"),
         "codex" => ed.toggle_agent_session("codex"),
         "agent" => {
@@ -1617,6 +1650,7 @@ pub fn run_ex(ed: &mut Editor, raw: &str) {
         "reviewcopy" => ed.review_copy(rest),
         "reviewhunk" => ed.review_hunk(),
         "reviewsplit" => ed.review_split_set(rest),
+        "reviewcommits" => ed.review_commits(),
         "worktrees" => ed.show_worktrees(),
         "reviewpublish" | "reviewimport" => match crate::github::parse_pr_arg(rest) {
             Ok(number) if name == "reviewpublish" => ed.review_publish(number),

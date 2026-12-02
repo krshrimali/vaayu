@@ -1553,6 +1553,11 @@ impl Editor {
                     return;
                 }
             }
+            if let Some(n) = action.get("_vaayu_pr_review").and_then(|v| v.as_u64()) {
+                self.enter_normal();
+                self.pr_review(Some(n));
+                return;
+            }
             if let Some(n) = action.get("_vaayu_gh_issue").and_then(|v| v.as_u64()) {
                 self.enter_normal();
                 self.gh_issue_view(n);

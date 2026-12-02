@@ -37,9 +37,10 @@ use crate::{
     editor::Editor,
     results::{Entry, Results},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::mpsc;
 
 /// The folder at the main worktree's root that holds agent worktrees and
 /// their records.
@@ -62,17 +63,18 @@ pub struct Worktree {
 }
 
 /// One revision note an agent appends after addressing a review.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
 pub struct Revision {
     pub at: String,
     pub summary: String,
 }
 
-/// `code-reviews/<slug>.json`, written by the agent that made the worktree.
-/// Every field is optional so a hand-written or older record still loads;
-/// see the skill's reference for what each one means.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+/// `code-reviews/<slug>.json`, written by the agent that made the worktree
+/// (and, for a PR or branch worktree `:pr`/`:branch` makes themselves, by
+/// vaayu). Every field is optional so a hand-written or older record still
+/// loads; see the skill's reference for what each one means.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
 pub struct Record {
     pub version: u32,
@@ -183,6 +185,130 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
 /// always lists it first).
 pub fn list_worktrees(dir: &Path) -> Result<Vec<Worktree>, String> {
     git(dir, &["worktree", "list", "--porcelain"]).map(|t| parse_worktree_list(&t))
+}
+
+/// The worktree already checked out to `branch`, if any -- `git worktree
+/// list`, not just this tool's own records, so a worktree `:worktrees` or
+/// the `review-worktree` skill made by hand still counts. `:pr` and
+/// `:branch` check this first so reviewing the same PR or branch twice
+/// lands in the one worktree instead of piling up a second.
+pub fn worktree_for_branch(main_root: &Path, branch: &str) -> Option<PathBuf> {
+    list_worktrees(main_root)
+        .ok()?
+        .into_iter()
+        .find(|w| w.branch.as_deref() == Some(branch))
+        .map(|w| w.path)
+}
+
+/// Where a worktree `:pr`/`:branch` creates for `slug` lives.
+pub fn new_worktree_path(main_root: &Path, slug: &str) -> PathBuf {
+    main_root.join(RECORDS_DIR).join(slug)
+}
+
+/// Adds a new worktree at `path`, detached at `at` (a commit, not a
+/// branch), unless one is already there. The caller then switches it to
+/// the branch it actually wants (`git checkout -b`/`gh pr checkout`, run
+/// with `path` as the working directory) -- `git worktree add` can't
+/// attach a branch name that doesn't resolve in this repository yet (a
+/// PR's head ref, before it's fetched).
+pub fn ensure_detached_worktree(main_root: &Path, path: &Path, at: &str) -> Result<(), String> {
+    if path.exists() {
+        if !path.join(".git").exists() {
+            return Err(format!(
+                "{} already exists but isn't a Git worktree -- move it aside first",
+                path.display()
+            ));
+        }
+        return Ok(());
+    }
+    std::fs::create_dir_all(main_root.join(RECORDS_DIR)).map_err(|e| e.to_string())?;
+    git(
+        main_root,
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            &path.display().to_string(),
+            at,
+        ],
+    )
+    .map(|_| ())
+}
+
+/// Adds a new worktree at `path` on branch `branch`: an existing local
+/// branch, an existing `origin/<branch>` tracked as a new local one, or (if
+/// neither exists) a brand-new branch from `HEAD`. Returns whether the
+/// branch was created rather than found.
+pub fn ensure_branch_worktree(main_root: &Path, path: &Path, branch: &str) -> Result<bool, String> {
+    if path.exists() {
+        return if path.join(".git").exists() {
+            Ok(false)
+        } else {
+            Err(format!(
+                "{} already exists but isn't a Git worktree -- move it aside first",
+                path.display()
+            ))
+        };
+    }
+    std::fs::create_dir_all(main_root.join(RECORDS_DIR)).map_err(|e| e.to_string())?;
+    let path_str = path.display().to_string();
+    let has_ref =
+        |refname: &str| git(main_root, &["show-ref", "--verify", "--quiet", refname]).is_ok();
+    if has_ref(&format!("refs/heads/{branch}")) {
+        git(main_root, &["worktree", "add", &path_str, branch])?;
+        return Ok(false);
+    }
+    let _ = git(main_root, &["fetch", "origin", branch]);
+    if has_ref(&format!("refs/remotes/origin/{branch}")) {
+        git(
+            main_root,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                branch,
+                &path_str,
+                &format!("origin/{branch}"),
+            ],
+        )?;
+        return Ok(false);
+    }
+    git(
+        main_root,
+        &["worktree", "add", "-b", branch, &path_str, "HEAD"],
+    )?;
+    Ok(true)
+}
+
+/// Writes `code-reviews/<record.slug>.json`, creating the directory if
+/// this is the first worktree vaayu itself has made.
+pub fn write_record(main_root: &Path, record: &Record) -> Result<(), String> {
+    std::fs::create_dir_all(main_root.join(RECORDS_DIR)).map_err(|e| e.to_string())?;
+    let text = serde_json::to_string_pretty(record).map_err(|e| e.to_string())?;
+    std::fs::write(
+        main_root
+            .join(RECORDS_DIR)
+            .join(format!("{}.json", record.slug)),
+        text,
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// A branch name turned into a directory-safe slug (`feature/x-y` ->
+/// `branch-feature-x-y`), prefixed so it never collides with a `:pr`
+/// worktree's `pr-<n>` slug or an agent's own.
+pub fn branch_slug(branch: &str) -> String {
+    let safe: String = branch
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    format!("branch-{safe}")
 }
 
 /// Reads every `*.json` record under `<main_root>/code-reviews/`. Files that
@@ -524,6 +650,71 @@ impl Editor {
         }
         self.review_start("");
     }
+
+    /// `:branch <name>`: reviews `name` in its own worktree under
+    /// `code-reviews/branch-<name>/`, creating the worktree -- and the
+    /// branch itself, from `HEAD`, if it exists nowhere yet -- the first
+    /// time, the same tail `:pr` and `:worktrees`' Enter use. The current
+    /// worktree (whatever it is) is left exactly as it was.
+    pub fn branch_review(&mut self, name: &str) {
+        let name = name.trim();
+        if name.is_empty() {
+            self.set_message("Usage: :branch <name>");
+            return;
+        }
+        if self.gh_task.as_ref().is_some_and(|t| t.checkout) {
+            self.set_message("A checkout is already in progress — wait before starting another");
+            return;
+        }
+        let main_root = self.project_root.clone();
+        if let Some(path) = worktree_for_branch(&main_root, name) {
+            self.set_message(format!(
+                "{name} is already checked out at {}",
+                path.display()
+            ));
+            self.open_worktree_review(&path);
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        self.gh_task = Some(crate::github::GhTask {
+            receiver: rx,
+            checkout: true,
+            ready: None,
+        });
+        self.progress
+            .begin("gh", "git", "Preparing a worktree", None);
+        self.set_message(format!("Preparing a worktree for branch {name}…"));
+        let branch = name.to_string();
+        std::thread::spawn(move || {
+            let r = (|| -> Result<PathBuf, String> {
+                let slug = branch_slug(&branch);
+                let path = new_worktree_path(&main_root, &slug);
+                let created = ensure_branch_worktree(&main_root, &path, &branch)?;
+                let title = if created {
+                    format!("Branch {branch} (new, from HEAD)")
+                } else {
+                    format!("Branch {branch}")
+                };
+                write_record(
+                    &main_root,
+                    &Record {
+                        version: 1,
+                        worktree: format!("{RECORDS_DIR}/{slug}"),
+                        slug,
+                        title,
+                        branch,
+                        status: "in-progress".into(),
+                        created_at: crate::review_store::now(),
+                        updated_at: crate::review_store::now(),
+                        agent: "git".into(),
+                        ..Default::default()
+                    },
+                )?;
+                Ok(path)
+            })();
+            let _ = tx.send(crate::github::GhDone::WorktreeReady(r));
+        });
+    }
 }
 
 #[cfg(test)]
@@ -601,6 +792,103 @@ mod tests {
         );
         assert_eq!(errors.len(), 1);
         assert!(errors[0].starts_with("bad.json"));
+        std::fs::remove_dir_all(main).ok();
+    }
+
+    #[test]
+    fn branch_slug_sanitizes_and_prefixes() {
+        assert_eq!(branch_slug("feature/add-x"), "branch-feature-add-x");
+        assert_eq!(branch_slug("fix_123"), "branch-fix_123");
+        assert_eq!(branch_slug("a b"), "branch-a-b");
+    }
+
+    fn init_repo(root: &Path) {
+        let git = |args: &[&str]| {
+            let out = Command::new("git")
+                .current_dir(root)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        git(&["init", "-q"]);
+        git(&["config", "user.name", "Vaayu test"]);
+        git(&["config", "user.email", "vaayu-test@example.invalid"]);
+        std::fs::write(root.join("f.txt"), "one\n").unwrap();
+        git(&["add", "f.txt"]);
+        git(&["commit", "-qm", "initial"]);
+    }
+
+    #[test]
+    fn ensure_branch_worktree_creates_a_new_branch_from_head_and_is_then_found() {
+        let main = std::env::temp_dir().join(format!("vaayu-wt-branch-new-{}", std::process::id()));
+        std::fs::create_dir_all(&main).unwrap();
+        let main = crate::files::identity(&main);
+        init_repo(&main);
+        let path = new_worktree_path(&main, "branch-feature-x");
+        let created = ensure_branch_worktree(&main, &path, "feature-x").unwrap();
+        assert!(
+            created,
+            "a branch that exists nowhere yet should be created from HEAD"
+        );
+        assert!(path.join("f.txt").exists());
+        assert_eq!(worktree_for_branch(&main, "feature-x"), Some(path.clone()));
+        // Calling it again for the same (now-existing) directory is a no-op,
+        // not an attempt to recreate the worktree.
+        assert!(!ensure_branch_worktree(&main, &path, "feature-x").unwrap());
+        std::process::Command::new("git")
+            .current_dir(&main)
+            .args(["worktree", "remove", "--force", path.to_str().unwrap()])
+            .output()
+            .ok();
+        std::fs::remove_dir_all(main).ok();
+    }
+
+    #[test]
+    fn ensure_branch_worktree_attaches_an_existing_local_branch_without_recreating_it() {
+        let main =
+            std::env::temp_dir().join(format!("vaayu-wt-branch-existing-{}", std::process::id()));
+        std::fs::create_dir_all(&main).unwrap();
+        let main = crate::files::identity(&main);
+        init_repo(&main);
+        git(&main, &["branch", "already-there"]).unwrap();
+        let path = new_worktree_path(&main, "branch-already-there");
+        let created = ensure_branch_worktree(&main, &path, "already-there").unwrap();
+        assert!(
+            !created,
+            "an existing local branch must be attached, not recreated"
+        );
+        assert_eq!(worktree_for_branch(&main, "already-there"), Some(path));
+        std::fs::remove_dir_all(main).ok();
+    }
+
+    #[test]
+    fn write_record_round_trips_through_load_records() {
+        let main =
+            std::env::temp_dir().join(format!("vaayu-wt-write-record-{}", std::process::id()));
+        std::fs::create_dir_all(&main).unwrap();
+        let record = Record {
+            version: 1,
+            slug: "pr-9".into(),
+            title: "PR #9: Fix things".into(),
+            branch: "fix-things".into(),
+            base: "deadbeef".into(),
+            base_ref: "main".into(),
+            status: "in-progress".into(),
+            agent: "gh".into(),
+            ..Default::default()
+        };
+        write_record(&main, &record).unwrap();
+        let (records, errors) = load_records(&main);
+        assert!(errors.is_empty());
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].title, "PR #9: Fix things");
+        assert_eq!(records[0].branch, "fix-things");
+        assert_eq!(records[0].base, "deadbeef");
         std::fs::remove_dir_all(main).ok();
     }
 }
