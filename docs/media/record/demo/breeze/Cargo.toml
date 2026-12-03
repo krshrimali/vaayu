@@ -1,0 +1,7 @@
+[package]
+name = "breeze"
+version = "0.3.0"
+edition = "2021"
+description = "Turn raw anemometer readings into a daily wind report"
+
+[dependencies]

@@ -1,0 +1,95 @@
+{
+  "title": "From a CSV row to a wind report",
+  "steps": [
+    {
+      "file": "src/main.rs",
+      "pattern": "let readings: Vec<Reading> = text",
+      "description": "main reads the file and turns every line after the header into a Reading. Rows that fail to parse are dropped by filter_map, so one bad sensor row never sinks the whole report.",
+      "vaayu": {
+        "title": "Every line becomes a Reading",
+        "annotations": [
+          {
+            "id": "parse",
+            "pattern": ".filter_map(|line| line.parse().ok())",
+            "label": "Bad rows are skipped",
+            "line": 25
+          },
+          {
+            "id": "fromstr",
+            "file": "src/reading.rs",
+            "pattern": "fn from_str(line: &str) -> Result<Self, Self::Err> {",
+            "label": "Reading::from_str",
+            "line": 22
+          }
+        ],
+        "connections": [
+          {
+            "from": "parse",
+            "to": "fromstr",
+            "label": "str::parse calls FromStr"
+          }
+        ],
+        "takeaway": "Parsing is per line and forgiving: the report uses whatever is valid."
+      },
+      "line": 22
+    },
+    {
+      "file": "src/reading.rs",
+      "pattern": "fn from_str(line: &str) -> Result<Self, Self::Err> {",
+      "description": "A row is three comma-separated numbers. Each field is parsed with a named error, and a direction of 360° or more is rejected outright.",
+      "vaayu": {
+        "title": "Three fields, three named errors",
+        "annotations": [
+          {
+            "id": "dir",
+            "pattern": "if direction_deg >= 360 {",
+            "label": "Reject impossible directions",
+            "line": 27
+          }
+        ],
+        "takeaway": "Errors say which field was wrong, which makes bad sensor data easy to find."
+      },
+      "line": 22
+    },
+    {
+      "file": "src/report.rs",
+      "pattern": "pub fn from_readings(readings: &[Reading]) -> Option<Report> {",
+      "description": "The report folds the readings into four numbers: the sample count, the mean speed, the strongest gust and the prevailing direction.",
+      "vaayu": {
+        "title": "Four numbers summarise the day",
+        "annotations": [
+          {
+            "id": "gust",
+            "pattern": ".fold(f64::MIN, f64::max);",
+            "label": "The single strongest reading",
+            "line": 24
+          },
+          {
+            "id": "dir",
+            "pattern": "prevailing_deg: prevailing_direction(readings),",
+            "label": "Most common 22.5° bucket",
+            "line": 30
+          }
+        ],
+        "takeaway": "The gust is a single peak today; a rolling window would be steadier."
+      },
+      "line": 16
+    },
+    {
+      "file": "src/beaufort.rs",
+      "pattern": "pub fn describe(speed_kmh: f64) -> (u8, &'static str) {",
+      "description": "Finally the mean speed is named on the Beaufort scale, and the direction becomes one of sixteen compass points.",
+      "vaayu": {
+        "title": "Numbers become words",
+        "diff": {
+          "kind": "snippets",
+          "before": "mean 18.6 km/h\n",
+          "after": "mean 18.6 km/h  force 3 · Gentle breeze\n",
+          "label": "What describe adds to the report"
+        },
+        "takeaway": "A sailor reads 'Gentle breeze', not 18.6."
+      },
+      "line": 18
+    }
+  ]
+}

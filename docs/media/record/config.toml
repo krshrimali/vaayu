@@ -1,0 +1,9 @@
+colorscheme = "tokyonight"
+web_font_family = "\"MesloLGS Nerd Font Mono\""
+web_font_size = 15
+jk_escape = false
+clipboard_unnamedplus = false
+persist_messages = false
+progress = true
+mermaid_preview = "auto"
+wrap = false
