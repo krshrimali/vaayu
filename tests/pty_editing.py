@@ -9,7 +9,7 @@ for cols,rows in [(40,12),(100,24),(180,50)]:
         root=pathlib.Path(tmp)
         (root/"config/vaayu").mkdir(parents=True)
         (root/"config/vaayu/config.toml").write_text(
-            'jk_escape=false\nclipboard_unnamedplus=false\nnumber=false\n'
+            'jk_escape=false\nclipboard_unnamedplus=false\nnumber=false\nctrl_a_select_all=false\n'
         )
         file=root/"f.txt"
         file.write_text("count: 41\nid 007\na\nb\nc\n")

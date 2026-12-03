@@ -259,6 +259,14 @@ fn handle_inner(ed: &mut Editor, key: Key) {
             ed.set_message("-- ^X mode (^F file, ^L line, ^N/^P word)");
             return;
         }
+        // Select all: leave Insert exactly as Esc does, then select.
+        Key::Ctrl('a') if ed.config.ctrl_a_select_all => {
+            handle(ed, Key::Esc);
+            if ed.mode == crate::mode::Mode::Normal {
+                ed.select_all();
+            }
+            return;
+        }
         Key::Ctrl('a') | Key::Ctrl('@') => {
             let text = ed.last_insert_text.clone();
             insert_text(ed, &text);

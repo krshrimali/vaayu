@@ -114,6 +114,7 @@ Names, types, and defaults below are extracted from `Config` and its `Default` i
 | `wrap` | `bool` | `true` | — |
 | `showbreak` | `String` | `""` | The marker shown in the gutter of soft-wrapped continuation rows (Vim's `showbreak`). Empty -- the default -- shows nothing, so a wrapped line's continued rows have a blank gutter; set e.g. "↪" or "> " to mark them. Only applies when `wrap` is on. |
 | `swap_0_and_caret` | `bool` | `true` | — |
+| `ctrl_a_select_all` | `bool` | `true` | Ctrl-A selects the whole buffer in Normal, Visual and Insert mode, as in other editors. Set false for Vim's Ctrl-A: increment the number under the cursor in Normal mode, insert the last inserted text in Insert mode. `:set noctrl_a_select_all` for the session. |
 | `jk_escape` | `bool` | `true` | — |
 | `ignorecase` | `bool` | `true` | — |
 | `smartcase` | `bool` | `true` | — |

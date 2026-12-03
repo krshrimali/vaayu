@@ -2559,6 +2559,8 @@ pub fn run_ex(ed: &mut Editor, raw: &str) {
             }
         }
         "set" => match rest.trim() {
+            "ctrl_a_select_all" => ed.config.ctrl_a_select_all = true,
+            "noctrl_a_select_all" => ed.config.ctrl_a_select_all = false,
             "wrap" => ed.config.wrap = true,
             "nowrap" => ed.config.wrap = false,
             "number" => ed.config.number = true,

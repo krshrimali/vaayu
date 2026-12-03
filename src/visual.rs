@@ -164,6 +164,10 @@ pub fn handle(ed: &mut Editor, key: Key) {
             crate::multicursor::from_visual(ed, kind);
             return;
         }
+        Key::Ctrl('a') if ed.config.ctrl_a_select_all => {
+            ed.select_all();
+            return;
+        }
         Key::Esc => {
             ed.visual_anchor = None;
             ed.pending.reset();

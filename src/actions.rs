@@ -239,10 +239,7 @@ fn hunk_stage_for_cursor_or_selection(ed: &mut Editor) {
 }
 
 fn select_all(ed: &mut Editor) {
-    let last = ed.buf().line_count().saturating_sub(1);
-    ed.visual_anchor = Some((0, 0));
-    ed.set_cursor(last, 0);
-    ed.mode = Mode::Visual(VisualKind::Line);
+    ed.select_all();
 }
 
 fn toggle_zen(ed: &mut Editor) {
