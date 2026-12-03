@@ -15420,3 +15420,103 @@ fn ctrl_w_onto_the_reviewsplit_pane_keeps_the_line_you_were_on() {
     assert_eq!(e.cursor().0, 202);
     std::fs::remove_dir_all(root).ok();
 }
+
+/// An editor with a floating terminal (Ctrl-\) at screen rect x 10..50,
+/// y 5..17, its program area starting at (11, 6), running `script`.
+fn float_terminal_editor(script: &str, ready: &str) -> (Editor, u64) {
+    let root = temp();
+    let mut e = editor("buffer line one\nbuffer line two\n");
+    e.project_root = root.clone();
+    e.screen_cols = 80;
+    e.screen_rows = 22;
+    e.terminal_rows = 24;
+    let argv = ["sh".to_string(), "-c".to_string(), script.to_string()];
+    let session = crate::pty::PtySession::spawn(&argv, &root, 10, 38).unwrap();
+    let id = session.id;
+    e.terminals.push(session);
+    e.floating_terminal_id = Some(id);
+    e.float = Some(crate::float::Float {
+        title: "Terminal: sh".into(),
+        body: crate::float::FloatBody::Terminal { terminal_id: id },
+        top: 0,
+        focused: true,
+        anchor: (e.buf().id, 0, 0),
+        beside_tree: false,
+        at_screen: None,
+    });
+    e.float_rect.set(Some(crate::windows::Rect {
+        x: 10,
+        y: 5,
+        width: 40,
+        height: 12,
+    }));
+    wait_terminal(&mut e, id, "the float's output", |s| {
+        s.contents().contains(ready)
+    });
+    (e, id)
+}
+
+fn mouse_at(e: &mut Editor, kind: crossterm::event::MouseEventKind, x: u16, y: u16) {
+    crate::mouse::handle(
+        e,
+        crossterm::event::MouseEvent {
+            kind,
+            column: x,
+            row: y,
+            modifiers: crossterm::event::KeyModifiers::NONE,
+        },
+    );
+}
+
+#[test]
+fn dragging_in_the_floating_terminal_copies_its_text_not_the_buffer_behind() {
+    use crossterm::event::{MouseButton::Left, MouseEventKind::*};
+    let (mut e, _id) =
+        float_terminal_editor("printf 'alpha beta\\ngamma delta\\n'; exec cat", "delta");
+
+    // "alpha beta" is row 0, columns 0..=9 of the program area.
+    mouse_at(&mut e, Down(Left), 11, 6);
+    mouse_at(&mut e, Drag(Left), 20, 6);
+    mouse_at(&mut e, Up(Left), 20, 6);
+    assert_eq!(unnamed(&mut e), "alpha beta");
+    assert_eq!(e.mode, Mode::Normal, "no Visual selection in the buffer");
+    assert!(e.visual_anchor.is_none());
+    assert!(e.float_terminal_focused());
+    let sel = e.term_select.as_ref().expect("the selection stays drawn");
+    assert_eq!(sel.pane, None);
+
+    // Dragging past the float's edge selects to it.
+    mouse_at(&mut e, Down(Left), 11, 7);
+    mouse_at(&mut e, Drag(Left), 70, 7);
+    mouse_at(&mut e, Up(Left), 70, 7);
+    assert_eq!(unnamed(&mut e), "gamma delta");
+
+    // A double click copies the word under it.
+    e.term_last_click = None;
+    for _ in 0..2 {
+        mouse_at(&mut e, Down(Left), 18, 6);
+        mouse_at(&mut e, Up(Left), 18, 6);
+    }
+    assert_eq!(unnamed(&mut e), "beta");
+
+    assert_eq!(
+        e.buf().rope.to_string(),
+        "buffer line one\nbuffer line two\n"
+    );
+    assert_eq!(e.cursor(), (0, 0), "the buffer behind never saw the mouse");
+}
+
+#[test]
+fn a_press_outside_the_floating_terminal_still_reaches_the_buffer() {
+    use crossterm::event::{MouseButton::Left, MouseEventKind::*};
+    let (mut e, _id) = float_terminal_editor("printf 'ready\\n'; exec cat", "ready");
+    // The same press, left of the float, with and without the float open.
+    let mut plain = editor("buffer line one\nbuffer line two\n");
+    (plain.screen_cols, plain.screen_rows, plain.terminal_rows) = (80, 22, 24);
+    for ed in [&mut e, &mut plain] {
+        mouse_at(ed, Down(Left), 8, 2);
+        mouse_at(ed, Up(Left), 8, 2);
+    }
+    assert_ne!(plain.cursor(), (0, 0), "the press moves the cursor");
+    assert_eq!(e.cursor(), plain.cursor());
+}

@@ -18,6 +18,9 @@ with tempfile.TemporaryDirectory(prefix="vaayu-terminal-float-") as tmp:
         "XDG_DATA_HOME": str(base / "data"),
         "SHELL": "/bin/sh",
     }
+    # Copies must not reach the real clipboard: no display, so no xclip/wl-copy.
+    for var in ("DISPLAY", "WAYLAND_DISPLAY"):
+        env.pop(var, None)
     child = pexpect.spawn(binary, [str(root / "sample.txt")], cwd=str(root), env=env,
                           dimensions=(30, 100), encoding="utf-8", timeout=5)
     try:
@@ -36,6 +39,22 @@ with tempfile.TemporaryDirectory(prefix="vaayu-terminal-float-") as tmp:
         marker = "FLOATING_TERMINAL_OK"
         ansi = r"(?:\x1b\[[0-?]*[ -/]*[@-~])*"
         child.expect(re.compile(ansi.join(re.escape(c) for c in marker)))
+        # Drag across the float's first program row (screen column 12..50,
+        # row 6, 1-based: the float is at 11,5): it selects and copies the
+        # terminal's text instead of starting a Visual selection in the
+        # buffer behind the float.
+        time.sleep(.2)
+        child.send("\x1b[<0;12;6M")
+        child.send("\x1b[<32;30;6M")
+        child.send("\x1b[<32;50;6M")
+        child.send("\x1b[<0;50;6m")
+        child.expect(re.compile(r"Copied \d+ chars?"))
+        time.sleep(.1)
+        try:
+            after = child.read_nonblocking(size=20000, timeout=.2)
+        except pexpect.TIMEOUT:
+            after = ""
+        assert "VISUAL" not in child.before + after, "the drag must not select the buffer behind"
         child.send("\x1b")
         time.sleep(.2)
         child.send(":term\r")
@@ -45,7 +64,7 @@ with tempfile.TemporaryDirectory(prefix="vaayu-terminal-float-") as tmp:
         child.send("\x1b")
         time.sleep(.1)
         child.send("\x17c")  # Ctrl-W c closes the split terminal
-        print(f"Ctrl-\\ float rendered in {open_ms:.0f} ms; :term rendered in {command_ms:.0f} ms; shell input/output passed")
+        print(f"Ctrl-\\ float rendered in {open_ms:.0f} ms; :term rendered in {command_ms:.0f} ms; shell input/output and mouse selection passed")
 
         if pathlib.Path("/bin/fish").exists():
             fish_env = env | {"SHELL": "/bin/fish"}

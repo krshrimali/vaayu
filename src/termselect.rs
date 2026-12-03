@@ -14,7 +14,8 @@ use crate::termlinks::Link;
 #[derive(Clone, Debug)]
 pub struct TermSelect {
     pub terminal: u64,
-    pub pane: usize,
+    /// The pane showing it, or `None` for the floating terminal (Ctrl-\\).
+    pub pane: Option<usize>,
     pub offset: usize,
     pub anchor: (u16, u16),
     pub head: (u16, u16),
@@ -156,9 +157,34 @@ impl crate::editor::Editor {
     /// line. `link` is the link under the press, opened if it is released
     /// without moving.
     pub(crate) fn term_select_down(&mut self, pane: usize, row: u16, col: u16, link: Option<Link>) {
-        let Some(id) = self.windows.get(pane).and_then(|w| w.terminal) else {
-            return;
-        };
+        if let Some(id) = self.windows.get(pane).and_then(|w| w.terminal) {
+            self.term_select_start(id, Some(pane), row, col, link);
+        }
+    }
+
+    /// A press in the floating terminal's program area at `(row, col)`.
+    pub(crate) fn float_term_select_down(&mut self, row: u16, col: u16) {
+        if let Some(id) = self.float_terminal_id() {
+            self.term_select_start(id, None, row, col, None);
+        }
+    }
+
+    /// The terminal the float shows, if a floating terminal is open.
+    pub(crate) fn float_terminal_id(&self) -> Option<u64> {
+        match self.float.as_ref()?.body {
+            crate::float::FloatBody::Terminal { terminal_id } => Some(terminal_id),
+            _ => None,
+        }
+    }
+
+    fn term_select_start(
+        &mut self,
+        id: u64,
+        pane: Option<usize>,
+        row: u16,
+        col: u16,
+        link: Option<Link>,
+    ) {
         let Some(pty) = self.terminals.iter().find(|p| p.id == id) else {
             return;
         };
@@ -232,7 +258,7 @@ impl crate::editor::Editor {
         if s.anchor == s.head {
             let (pane, link) = (s.pane, s.link.take());
             self.term_select = None;
-            if let Some(link) = link {
+            if let (Some(pane), Some(link)) = (pane, link) {
                 self.terminal_hover = None;
                 self.open_terminal_link(pane, link, cols, rows);
             }
@@ -278,7 +304,7 @@ mod tests {
     fn span_orders_ends_and_contains_whole_middle_rows() {
         let s = TermSelect {
             terminal: 1,
-            pane: 0,
+            pane: Some(0),
             offset: 0,
             anchor: (3, 4),
             head: (1, 6),

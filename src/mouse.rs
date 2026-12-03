@@ -23,6 +23,10 @@ pub fn handle(ed: &mut Editor, m: MouseEvent) {
     if ed.context_menu.is_some() && crate::menu::handle_mouse(ed, m) {
         return;
     }
+    // The floating terminal sits over the panes: what lands on it is its.
+    if float_terminal_mouse(ed, &m) {
+        return;
+    }
     if matches!(ed.mode, Mode::Results | Mode::Picker) {
         list_mouse(ed, m);
         return;
@@ -747,7 +751,7 @@ fn drag(ed: &mut Editor, m: MouseEvent) {
         .term_select
         .as_ref()
         .filter(|s| s.dragging)
-        .map(|s| s.pane)
+        .and_then(|s| s.pane)
     {
         // Clamp to the pane's program area, so dragging past an edge
         // selects to it.
@@ -1202,6 +1206,18 @@ fn wheel(ed: &mut Editor, m: &MouseEvent, delta: isize) {
 /// the alternate screen gets arrow keys, as terminals do; otherwise the
 /// pane scrolls through its own history.
 fn terminal_wheel(ed: &mut Editor, pane: usize, id: u64, m: &MouseEvent, delta: isize) {
+    let cell = terminal_cell(ed, pane, m);
+    terminal_wheel_at(ed, id, cell, m, delta);
+}
+
+/// `terminal_wheel` with the pointer's program-area cell already known.
+fn terminal_wheel_at(
+    ed: &mut Editor,
+    id: u64,
+    cell: Option<(usize, usize)>,
+    m: &MouseEvent,
+    delta: isize,
+) {
     let smooth = ed.config.smooth_scroll;
     let Some(pty) = ed.terminals.iter_mut().find(|p| p.id == id) else {
         return;
@@ -1209,7 +1225,7 @@ fn terminal_wheel(ed: &mut Editor, pane: usize, id: u64, m: &MouseEvent, delta: 
     let (mouse, alternate) = pty.mouse_state();
     let live = pty.scroll_offset() == 0;
     if mouse && live {
-        if let Some((x, y)) = terminal_cell(ed, pane, m) {
+        if let Some((x, y)) = cell {
             let pty = ed.terminals.iter_mut().find(|p| p.id == id).unwrap();
             if let Some(bytes) = pty.mouse_report(m.kind, m.modifiers, x, y) {
                 pty.write_input(&bytes);
@@ -1230,6 +1246,116 @@ fn terminal_wheel(ed: &mut Editor, pane: usize, id: u64, m: &MouseEvent, delta: 
     } else {
         pty.scroll_by(-delta);
         ed.refresh_terminal_hover();
+    }
+}
+
+/// The mouse over the floating terminal (Ctrl-\\), which is drawn over the
+/// panes, so without this a drag there selected the buffer behind it. A
+/// press focuses the float; in its program area a press, drag and release
+/// select and copy (double/triple click: a word/line), or reach the program
+/// when it asked for mouse reports; the wheel scrolls its history. A drag
+/// that began in the float keeps selecting when the pointer leaves it.
+/// Returns whether the event was the float's.
+fn float_terminal_mouse(ed: &mut Editor, m: &MouseEvent) -> bool {
+    let Some(id) = ed.float_terminal_id() else {
+        return false;
+    };
+    let Some(r) = ed.float_rect.get() else {
+        return false;
+    };
+    let (x, y) = (m.column as usize, m.row as usize);
+    let inside = x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
+    let selecting = ed
+        .term_select
+        .as_ref()
+        .is_some_and(|s| s.dragging && s.pane.is_none());
+    if !inside && !selecting {
+        return false;
+    }
+    // The program area, inside the border.
+    let body = crate::windows::Rect {
+        x: r.x + 1,
+        y: r.y + 1,
+        width: r.width.saturating_sub(2),
+        height: r.height.saturating_sub(2),
+    };
+    let cell = (x >= body.x && x < body.x + body.width && y >= body.y && y < body.y + body.height)
+        .then(|| (x - body.x, y - body.y));
+    let takes_mouse = ed
+        .terminals
+        .iter()
+        .find(|t| t.id == id)
+        .is_some_and(|t| t.mouse_state().0);
+    let report = |ed: &mut Editor| {
+        if let Some((cx, cy)) = cell.filter(|_| takes_mouse) {
+            if let Some(pty) = ed.terminals.iter_mut().find(|t| t.id == id) {
+                if let Some(bytes) = pty.mouse_report(m.kind, m.modifiers, cx, cy) {
+                    pty.write_input(&bytes);
+                }
+            }
+        }
+    };
+    match m.kind {
+        MouseEventKind::Down(MouseButton::Left) => {
+            if !matches!(
+                ed.mode,
+                Mode::Normal | Mode::Insert | Mode::Visual(_) | Mode::Terminal
+            ) {
+                return false;
+            }
+            if matches!(ed.mode, Mode::Visual(_) | Mode::Insert | Mode::Terminal) {
+                ed.visual_anchor = None;
+                ed.enter_normal();
+            }
+            if let Some(f) = ed.float.as_mut() {
+                f.focused = true;
+            }
+            ed.term_select = None;
+            ed.mouse_down_at = None;
+            match cell {
+                Some(_) if takes_mouse => report(ed),
+                Some((cx, cy)) => ed.float_term_select_down(cy as u16, cx as u16),
+                None => {}
+            }
+            true
+        }
+        MouseEventKind::Drag(MouseButton::Left) if selecting => {
+            if body.width > 0 && body.height > 0 {
+                let cx = x.clamp(body.x, body.x + body.width - 1) - body.x;
+                let cy = y.clamp(body.y, body.y + body.height - 1) - body.y;
+                ed.term_select_drag(cy as u16, cx as u16);
+            }
+            true
+        }
+        // The release also ends whatever else was being dragged, so after
+        // telling the program it goes on to the general release handling.
+        MouseEventKind::Up(_) => {
+            report(ed);
+            false
+        }
+        MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
+            let delta = if m.kind == MouseEventKind::ScrollDown {
+                3
+            } else {
+                -3
+            };
+            terminal_wheel_at(ed, id, cell, m, delta);
+            true
+        }
+        // A drag begun elsewhere (a buffer selection, a split divider) goes
+        // on there.
+        MouseEventKind::Drag(_)
+            if ed.mouse_select.is_some()
+                || ed.resize_drag.is_some()
+                || ed.term_select.is_some()
+                || ed.chrome_select.is_some_and(|s| s.dragging) =>
+        {
+            false
+        }
+        _ => {
+            report(ed);
+            true
+        }
     }
 }
 
