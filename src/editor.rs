@@ -276,6 +276,9 @@ pub struct Editor {
     /// position the live/submitted search runs from: (line, col, top_line,
     /// top_wrap).
     pub search_origin: Option<(usize, usize, usize, usize)>,
+    /// The Visual mode a `/`/`?` search was started from: the search ends
+    /// back in it, the selection extended to the match.
+    pub search_visual: Option<VisualKind>,
     search_cache: Option<SearchCache>,
     pub last_find: Option<(char, bool, bool)>,
 
@@ -785,6 +788,7 @@ impl Editor {
             watch_task: None,
             sub_preview: std::collections::HashMap::new(),
             search_origin: None,
+            search_visual: None,
             search_cache: None,
             last_find: None,
             macro_recording: None,
@@ -2363,6 +2367,12 @@ impl Editor {
     pub fn enter_command(&mut self, kind: CommandKind) {
         self.cmdline.clear();
         self.cmdline_qcursor = crate::queryline::QueryCursor::default();
+        self.search_visual = match self.mode {
+            Mode::Visual(k) if matches!(kind, CommandKind::SearchFwd | CommandKind::SearchBack) => {
+                Some(k)
+            }
+            _ => None,
+        };
         self.mode = Mode::Command(kind);
         self.history_browse = None;
         self.history_draft.clear();

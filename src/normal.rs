@@ -892,28 +892,8 @@ pub fn handle(ed: &mut Editor, key: Key) {
             ed.enter_visual(VisualKind::Block);
             ed.pending.reset();
         }
-        Key::Ctrl('d') => {
-            scroll_cursor(ed, half_page(ed) as isize, true);
-            ed.pending.reset();
-        }
-        Key::Ctrl('u') => {
-            scroll_cursor(ed, -(half_page(ed) as isize), true);
-            ed.pending.reset();
-        }
-        Key::Ctrl('f') | Key::PageDown => {
-            scroll_cursor(ed, ed.screen_rows.max(1) as isize, false);
-            ed.pending.reset();
-        }
-        Key::Ctrl('b') | Key::PageUp => {
-            scroll_cursor(ed, -(ed.screen_rows.max(1) as isize), false);
-            ed.pending.reset();
-        }
-        Key::Ctrl('e') => {
-            scroll_view_only(ed, 1);
-            ed.pending.reset();
-        }
-        Key::Ctrl('y') => {
-            scroll_view_only(ed, -1);
+        Key::Ctrl('d' | 'u' | 'f' | 'b' | 'e' | 'y') | Key::PageDown | Key::PageUp => {
+            scroll_key(ed, key);
             ed.pending.reset();
         }
         Key::Char('z') => {
@@ -1472,7 +1452,7 @@ pub(crate) fn apply_operator_motion(
     }
 }
 
-fn repeat_find(ed: &mut Editor, reverse: bool) {
+pub(crate) fn repeat_find(ed: &mut Editor, reverse: bool) {
     if let Some((ch, before, forward)) = ed.last_find {
         let forward = if reverse { !forward } else { forward };
         apply_motion_or_operator(
@@ -1487,7 +1467,7 @@ fn repeat_find(ed: &mut Editor, reverse: bool) {
     }
 }
 
-fn search_next(ed: &mut Editor, same_direction: bool) {
+pub(crate) fn search_next(ed: &mut Editor, same_direction: bool) {
     let (pattern, forward) = match &ed.last_search {
         Some(p) => p.clone(),
         None => return,
@@ -2471,6 +2451,23 @@ fn paragraph_range(ed: &Editor) -> Option<(usize, usize)> {
         end += 1;
     }
     Some((start, end))
+}
+
+/// The scrolling keys, shared by Normal and Visual mode: Ctrl-D/U (half a
+/// page), Ctrl-F/B and PageDown/PageUp (a page), Ctrl-E/Y (one line, view
+/// only). Returns false for any other key.
+pub(crate) fn scroll_key(ed: &mut Editor, key: Key) -> bool {
+    let page = ed.screen_rows.max(1) as isize;
+    match key {
+        Key::Ctrl('d') => scroll_cursor(ed, half_page(ed) as isize, true),
+        Key::Ctrl('u') => scroll_cursor(ed, -(half_page(ed) as isize), true),
+        Key::Ctrl('f') | Key::PageDown => scroll_cursor(ed, page, false),
+        Key::Ctrl('b') | Key::PageUp => scroll_cursor(ed, -page, false),
+        Key::Ctrl('e') => scroll_view_only(ed, 1),
+        Key::Ctrl('y') => scroll_view_only(ed, -1),
+        _ => return false,
+    }
+    true
 }
 
 fn half_page(ed: &Editor) -> usize {

@@ -70,6 +70,7 @@ pub fn handle(ed: &mut Editor, key: Key) {
         ed.cancel_incsearch();
         cancel_search_operator(ed, is_search);
         ed.enter_normal();
+        resume_search_visual(ed);
         ed.cmdline_completions.clear();
         ed.cmdline_completion_index = None;
         return;
@@ -81,6 +82,7 @@ pub fn handle(ed: &mut Editor, key: Key) {
         ed.cancel_incsearch();
         cancel_search_operator(ed, is_search);
         ed.enter_normal();
+        resume_search_visual(ed);
         ed.cmdline_completions.clear();
         ed.cmdline_completion_index = None;
         return;
@@ -136,6 +138,7 @@ pub fn handle(ed: &mut Editor, key: Key) {
                     if ed.pending.operator.is_some() {
                         crate::normal::finish_search_operator(ed, origin);
                     }
+                    resume_search_visual(ed);
                 }
             }
         }
@@ -713,6 +716,16 @@ fn history_step(ed: &mut Editor, kind: CommandKind, older: bool) {
 }
 
 /// An operator waiting on a `/`/`?` motion is dropped with the search.
+/// A `/`/`?` typed in Visual mode returns to that mode once the search
+/// ends (run or cancelled), keeping the selection's anchor.
+fn resume_search_visual(ed: &mut Editor) {
+    if let Some(kind) = ed.search_visual.take() {
+        if ed.visual_anchor.is_some() {
+            ed.mode = crate::mode::Mode::Visual(kind);
+        }
+    }
+}
+
 fn cancel_search_operator(ed: &mut Editor, is_search: bool) {
     if is_search && ed.pending.operator.is_some() {
         ed.abort_change_recording();
