@@ -72,10 +72,19 @@ pub(crate) fn prepare_block_insert(
 
 pub fn handle(ed: &mut Editor, key: Key) {
     if let Some(awaiting) = ed.pending.awaiting.take() {
-        if let Awaiting::TextObject { inner } = awaiting {
-            handle_text_object(ed, inner, key);
-        } else {
-            normal::handle_awaiting(ed, awaiting, key);
+        match (&awaiting, key) {
+            (&Awaiting::TextObject { inner }, _) => handle_text_object(ed, inner, key),
+            // `zf` / `zF` fold the selected lines (Normal mode's `zf` would
+            // wait for a motion instead).
+            (Awaiting::ZPrefix, Key::Char('f' | 'F')) => {
+                if let Mode::Visual(kind) = ed.mode {
+                    apply_to_selection(ed, OperatorKind::Fold, kind);
+                }
+                ed.pending.reset();
+            }
+            // `[p` / `]p` paste in Normal mode; there is no selection form.
+            (Awaiting::Diagnostic(_), Key::Char('p' | 'P')) => ed.pending.reset(),
+            _ => normal::handle_awaiting(ed, awaiting, key),
         }
         return;
     }
@@ -274,7 +283,57 @@ pub fn handle(ed: &mut Editor, key: Key) {
             ed.pending.reset();
             return;
         }
-        _ => {}
+        // Search extends the selection, as in Vim: the command line returns
+        // to this Visual mode when the search ends (see `enter_command`).
+        Key::Char('/') | Key::Char('?') => {
+            ed.enter_command(if key == Key::Char('/') {
+                CommandKind::SearchFwd
+            } else {
+                CommandKind::SearchBack
+            });
+            ed.pending.reset();
+            return;
+        }
+        Key::Char('n') | Key::Char('N') => {
+            normal::search_next(ed, key == Key::Char('n'));
+            ed.pending.reset();
+            return;
+        }
+        Key::Char(';') => {
+            normal::repeat_find(ed, false);
+            ed.pending.reset();
+            return;
+        }
+        // `,` reaches here only when it is not the leader.
+        Key::Char(',') => {
+            normal::repeat_find(ed, true);
+            ed.pending.reset();
+            return;
+        }
+        Key::Char('m') => {
+            ed.pending.awaiting = Some(Awaiting::MarkSet);
+            return;
+        }
+        Key::Char('\'') | Key::Char('`') => {
+            ed.pending.awaiting = Some(Awaiting::MarkJump {
+                exact: key == Key::Char('`'),
+            });
+            return;
+        }
+        Key::Char('[') | Key::Char(']') => {
+            ed.pending.awaiting = Some(Awaiting::Diagnostic(key == Key::Char(']')));
+            return;
+        }
+        Key::Char('z') => {
+            ed.pending.awaiting = Some(Awaiting::ZPrefix);
+            return;
+        }
+        _ => {
+            if normal::scroll_key(ed, key) {
+                ed.pending.reset();
+                return;
+            }
+        }
     }
 
     if let Some(motion) = normal::key_to_motion(ed, key) {

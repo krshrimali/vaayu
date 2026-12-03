@@ -857,3 +857,104 @@ fn visual_replace_and_star() {
     let e = at("a.b x a.b\n", 0, 0, "vll*");
     assert_eq!(e.cursor(), (0, 6), "the selection is searched literally");
 }
+
+// ------------------------------------------- normal-mode keys in Visual mode
+
+fn long_text() -> String {
+    (0..200).map(|i| format!("line {i} foo\n")).collect()
+}
+
+/// `keys` from line 50 in a 20-row window; returns the editor.
+fn visual_at_50(keys: &str) -> Editor {
+    let mut e = editor(&long_text());
+    e.screen_rows = 20;
+    e.set_cursor(50, 0);
+    feed(&mut e, keys);
+    e
+}
+
+#[test]
+fn visual_scroll_keys_extend_the_selection() {
+    for (keys, line) in [
+        ("v<C-d>", 60),
+        ("v<C-u>", 40),
+        ("V<C-f>", 70),
+        ("<C-v><C-b>", 30),
+    ] {
+        let e = visual_at_50(keys);
+        assert!(matches!(e.mode, Mode::Visual(_)), "{keys}: {:?}", e.mode);
+        assert_eq!(e.visual_anchor, Some((50, 0)), "{keys}");
+        assert_eq!(e.cursor().0, line, "{keys}");
+    }
+    // Normal mode still scrolls the same way.
+    assert_eq!(visual_at_50("<C-d>").cursor().0, 60);
+
+    let mut e = visual_at_50("v");
+    e.feed_key(crate::key::Key::PageDown);
+    assert_eq!((e.cursor().0, e.visual_anchor), (70, Some((50, 0))));
+    e.feed_key(crate::key::Key::PageUp);
+    assert_eq!(e.cursor().0, 50);
+
+    let e = visual_at_50("v<C-e>");
+    assert!(matches!(e.mode, Mode::Visual(_)));
+    assert_eq!(e.buf().top_line, 1);
+}
+
+#[test]
+fn visual_z_recenters_and_zf_folds_the_selection() {
+    let e = visual_at_50("vzz");
+    assert!(matches!(e.mode, Mode::Visual(_)));
+    assert_eq!((e.cursor(), e.buf().top_line), ((50, 0), 40));
+    assert_eq!(visual_at_50("vzt").buf().top_line, 50);
+
+    let e = visual_at_50("Vjjzf");
+    assert_eq!(e.mode, Mode::Normal);
+    assert_eq!(e.buf().folds.len(), 1);
+    assert_eq!((e.buf().folds[0].start, e.buf().folds[0].end), (50, 52));
+}
+
+#[test]
+fn visual_search_extends_the_selection_and_stays_visual() {
+    let e = visual_at_50("v/line 60<CR>");
+    assert_eq!(e.mode, Mode::Visual(crate::mode::VisualKind::Char));
+    assert_eq!((e.visual_anchor, e.cursor()), (Some((50, 0)), (60, 0)));
+
+    let e = visual_at_50("V?line 40<CR>");
+    assert_eq!(e.mode, Mode::Visual(crate::mode::VisualKind::Line));
+    assert_eq!(e.cursor(), (40, 0));
+
+    // Esc on the search line returns to the selection where it was.
+    let e = visual_at_50("vj/line 9<Esc>");
+    assert_eq!(e.mode, Mode::Visual(crate::mode::VisualKind::Char));
+    assert_eq!((e.visual_anchor, e.cursor()), (Some((50, 0)), (51, 0)));
+
+    // `n` / `N` repeat it, still selecting.
+    let e = visual_at_50("/foo<CR>vn");
+    assert!(matches!(e.mode, Mode::Visual(_)));
+    assert_eq!((e.visual_anchor, e.cursor()), (Some((50, 8)), (51, 8)));
+    assert_eq!(visual_at_50("/foo<CR>vN").cursor(), (49, 8));
+
+    // A search from Normal mode still ends in Normal mode.
+    assert_eq!(visual_at_50("/line 60<CR>").mode, Mode::Normal);
+}
+
+#[test]
+fn visual_marks_find_repeat_and_brackets() {
+    let e = visual_at_50("jjjmakkkv'a");
+    assert_eq!((e.visual_anchor, e.cursor()), (Some((50, 0)), (53, 0)));
+    assert!(matches!(e.mode, Mode::Visual(_)));
+    let e = visual_at_50("ll<Esc>maggjv`a");
+    assert_eq!(e.cursor(), (50, 2));
+
+    // `m` inside Visual mode sets a mark at the cursor.
+    let e = visual_at_50("vjjmb<Esc>gg'b");
+    assert_eq!(e.cursor().0, 52);
+
+    let e = at("a.b.c.d\n", 0, 0, "vf.;");
+    assert_eq!((e.visual_anchor, e.cursor()), (Some((0, 0)), (0, 3)));
+
+    let e = at("f(a, (b), c)\n", 0, 10, "v[(");
+    assert_eq!((e.visual_anchor, e.cursor()), (Some((0, 10)), (0, 1)));
+    let e = at("{\n  x\n}\n", 1, 2, "v]}");
+    assert_eq!(e.cursor(), (2, 0));
+}
