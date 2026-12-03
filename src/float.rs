@@ -13,7 +13,9 @@ use crate::editor::Editor;
 use crate::key::Key;
 use crate::results::{Entry, Results};
 use crate::windows::Rect;
+use std::cell::Cell;
 use std::path::Path;
+use unicode_width::UnicodeWidthChar;
 
 /// Content rows a float shows at most (the border adds two more).
 pub const MAX_INNER_HEIGHT: usize = 14;
@@ -50,6 +52,8 @@ pub struct Float {
     /// Drawn at this screen cell instead of the text cursor: hover shown
     /// for the word under the mouse pointer.
     pub at_screen: Option<(usize, usize)>,
+    /// Cursor, visual selection and pending keys of a text float.
+    pub view: TextView,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,6 +75,9 @@ pub struct FloatRow {
 
 impl Float {
     pub fn text(title: impl Into<String>, lines: Vec<String>, anchor: (u64, usize, usize)) -> Self {
+        // Tabs become spaces so a char is a cell (bar wide glyphs) and the
+        // cursor, wrapping and selection all agree on columns.
+        let lines = lines.into_iter().map(|l| l.replace('\t', "    ")).collect();
         Float {
             title: title.into(),
             body: FloatBody::Text(lines),
@@ -79,6 +86,7 @@ impl Float {
             anchor,
             beside_tree: false,
             at_screen: None,
+            view: TextView::default(),
         }
     }
 
@@ -101,6 +109,7 @@ impl Float {
             anchor,
             beside_tree: false,
             at_screen: None,
+            view: TextView::default(),
         }
     }
 
@@ -303,6 +312,9 @@ pub fn handle(ed: &mut Editor, key: Key) -> bool {
         }
         return true;
     }
+    if matches!(ed.float.as_ref().map(|f| &f.body), Some(FloatBody::Text(_))) {
+        return handle_text(ed, key);
+    }
     let Some(f) = ed.float.as_mut() else {
         return false;
     };
@@ -441,6 +453,7 @@ impl Editor {
             anchor: self.float_anchor(),
             beside_tree: false,
             at_screen: None,
+            view: TextView::default(),
         });
         self.mode = crate::mode::Mode::Normal;
         self.set_message("Floating terminal · Esc closes · Ctrl-W unfocuses");
@@ -471,8 +484,8 @@ impl Editor {
         if self.mode != crate::mode::Mode::Normal {
             return;
         }
-        let lines: Vec<String> = text.lines().map(str::to_string).collect();
-        if lines.iter().all(|l| l.trim().is_empty()) {
+        let lines = tidy_doc_lines(text);
+        if lines.is_empty() {
             self.set_message(format!("No {}", title.to_lowercase()));
             return;
         }
@@ -519,6 +532,579 @@ impl Editor {
             self.close_float();
         }
     }
+}
+
+/// Blank columns kept inside the border on each side of a text float.
+pub const TEXT_PAD_X: usize = 2;
+/// Blank rows kept inside the border above and below a text float's text.
+pub const TEXT_PAD_Y: usize = 1;
+/// Narrowest text float (border included), so a one-word hover still
+/// reads as a box.
+const MIN_TEXT_WIDTH: usize = 24;
+
+/// Hover text as shown: blank lines trimmed from both ends and runs of
+/// blank lines collapsed to one.
+fn tidy_doc_lines(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let line = line.trim_end();
+        if line.is_empty() && out.last().is_none_or(|l| l.is_empty()) {
+            continue;
+        }
+        out.push(line.to_string());
+    }
+    while out.last().is_some_and(|l| l.is_empty()) {
+        out.pop();
+    }
+    out
+}
+
+fn cw(c: char) -> usize {
+    UnicodeWidthChar::width(c).unwrap_or(0)
+}
+
+/// One screen row of a wrapped text float: chars `start..end` of `line`.
+/// A line's rows cover it without gaps, so a cursor column always falls in
+/// exactly one row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WrapRow {
+    pub line: usize,
+    pub start: usize,
+    pub end: usize,
+}
+
+/// Word-wraps `lines` to `width` cells: breaks after the last space that
+/// fits (the spaces stay at the end of the row), mid-word only when a word
+/// is wider than the row. An empty line is one empty row.
+pub fn wrap_rows(lines: &[String], width: usize) -> Vec<WrapRow> {
+    let width = width.max(1);
+    let mut out = Vec::new();
+    for (line, text) in lines.iter().enumerate() {
+        let chars: Vec<char> = text.chars().collect();
+        let n = chars.len();
+        if n == 0 {
+            out.push(WrapRow {
+                line,
+                start: 0,
+                end: 0,
+            });
+            continue;
+        }
+        let mut start = 0;
+        while start < n {
+            let mut cells = 0;
+            let mut end = start;
+            while end < n {
+                let w = cw(chars[end]);
+                if cells + w > width && end > start {
+                    break;
+                }
+                cells += w;
+                end += 1;
+            }
+            if end < n {
+                if chars[end] == ' ' {
+                    while end < n && chars[end] == ' ' {
+                        end += 1;
+                    }
+                } else if let Some(sp) = (start + 1..end).rev().find(|&i| chars[i] == ' ') {
+                    end = sp + 1;
+                }
+            }
+            out.push(WrapRow { line, start, end });
+            start = end;
+        }
+    }
+    out
+}
+
+/// A visual selection in a text float: from `anchor` to the cursor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Visual {
+    pub linewise: bool,
+    pub anchor: (usize, usize),
+}
+
+/// The vim-ish reading state of a text float (hover docs, ...): a cursor
+/// as `(line, char)` in the unwrapped text, so it survives a re-wrap.
+#[derive(Clone, Debug, Default)]
+pub struct TextView {
+    pub cursor: (usize, usize),
+    /// Screen column `j`/`k` aim for (`usize::MAX` after `$`).
+    want_x: Option<usize>,
+    pub visual: Option<Visual>,
+    /// `g` or `y` waiting for its second key.
+    pending: Option<char>,
+    count: usize,
+    /// `(wrap width, text rows)` of the last paint, which key handling
+    /// needs to move by screen rows. `(0, 0)` before the first paint.
+    pub layout: Cell<(usize, usize)>,
+}
+
+/// An ordered visual selection: `(from, to, linewise)`, both ends inclusive.
+type Selection = ((usize, usize), (usize, usize), bool);
+
+/// What a key in a focused text float asks of the editor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TextAction {
+    None,
+    Close,
+    Unfocus,
+    /// Not the float's key: unfocus and let the editor have it (`:`).
+    PassThrough,
+    Yank {
+        text: String,
+        linewise: bool,
+    },
+}
+
+/// Character class for word motions: 0 blank, 1 word, 2 punctuation.
+fn class(c: char, big: bool) -> u8 {
+    if c.is_whitespace() {
+        0
+    } else if big || c.is_alphanumeric() || c == '_' {
+        1
+    } else {
+        2
+    }
+}
+
+impl Float {
+    /// Lines of a text float (empty for other kinds).
+    pub fn text_lines(&self) -> &[String] {
+        match &self.body {
+            FloatBody::Text(lines) => lines,
+            _ => &[],
+        }
+    }
+
+    /// Hints shown on the bottom border of a text float.
+    pub fn text_hints(&self) -> &'static str {
+        if !self.focused {
+            ",pf focus · Esc close"
+        } else if self.view.visual.is_some() {
+            "VISUAL · y yank · Esc cancel"
+        } else {
+            "q close · v/V select · y yank"
+        }
+    }
+
+    /// `(outer width, inner height)` of a text float fitted to its content
+    /// plus margins, within `max_w` columns and `max_h` content rows.
+    pub fn text_box(&self, max_w: usize, max_h: usize) -> (usize, usize) {
+        let lines = self.text_lines();
+        let chrome = 2 + 2 * TEXT_PAD_X;
+        let content = lines
+            .iter()
+            .map(|l| l.chars().map(cw).sum::<usize>())
+            .max()
+            .unwrap_or(0);
+        let label = |s: &str| s.chars().map(cw).sum::<usize>() + 5;
+        let min_w = label(&self.title)
+            .max(label("VISUAL · y yank · Esc cancel"))
+            .max(label("q close · v/V select · y yank"))
+            .max(MIN_TEXT_WIDTH);
+        let w = (content + chrome).max(min_w).min(max_w);
+        let rows = wrap_rows(lines, w.saturating_sub(chrome)).len();
+        (w, (rows + 2 * TEXT_PAD_Y).clamp(1, max_h.max(1)))
+    }
+
+    /// The `[start, end)` chars of `line` the visual selection covers.
+    pub fn selected_cols(&self, line: usize) -> Option<(usize, usize)> {
+        let ((l0, c0), (l1, c1), linewise) = self.selection()?;
+        if line < l0 || line > l1 {
+            return None;
+        }
+        let len = self.text_lines().get(line).map_or(0, |l| l.chars().count());
+        if linewise {
+            return Some((0, len.max(1)));
+        }
+        let s = if line == l0 { c0 } else { 0 };
+        let e = if line == l1 { c1 + 1 } else { len.max(1) };
+        Some((s, e))
+    }
+
+    /// The visual selection, ordered: `(from, to, linewise)`.
+    fn selection(&self) -> Option<Selection> {
+        let v = self.view.visual?;
+        let (a, b) = if v.anchor <= self.view.cursor {
+            (v.anchor, self.view.cursor)
+        } else {
+            (self.view.cursor, v.anchor)
+        };
+        Some((a, b, v.linewise))
+    }
+
+    fn selection_text(&self) -> Option<(String, bool)> {
+        let ((l0, c0), (l1, c1), linewise) = self.selection()?;
+        let lines = self.text_lines();
+        if linewise {
+            return Some((lines[l0..=l1].join("\n") + "\n", true));
+        }
+        let mut out = Vec::new();
+        for (l, line) in lines.iter().enumerate().take(l1 + 1).skip(l0) {
+            let chars: Vec<char> = line.chars().collect();
+            let s = if l == l0 { c0.min(chars.len()) } else { 0 };
+            let e = if l == l1 {
+                (c1 + 1).min(chars.len())
+            } else {
+                chars.len()
+            };
+            out.push(chars[s..e.max(s)].iter().collect::<String>());
+        }
+        Some((out.join("\n"), false))
+    }
+
+    /// Handles a key in a focused text float: vim motions over the wrapped
+    /// text (`j`/`k` move by screen row, like `gj`/`gk`), `v`/`V` select,
+    /// `y` yanks.
+    pub fn text_key(&mut self, key: Key) -> TextAction {
+        let (width, height) = self.view.layout.get();
+        let width = if width == 0 { 80 } else { width };
+        let height = if height == 0 {
+            MAX_INNER_HEIGHT
+        } else {
+            height
+        }
+        .max(1);
+        let lines = self.text_lines().to_vec();
+        if lines.is_empty() {
+            return match key {
+                Key::Char(':') => TextAction::PassThrough,
+                _ => TextAction::Close,
+            };
+        }
+        let rows = wrap_rows(&lines, width);
+        let len = |l: usize| lines[l].chars().count();
+        let last_col = |l: usize| len(l).saturating_sub(1);
+        let row_of = |(l, c): (usize, usize)| {
+            rows.iter()
+                .rposition(|r| r.line == l && r.start <= c)
+                .unwrap_or(0)
+        };
+        let x_of = |(l, c): (usize, usize)| {
+            let r = rows[row_of((l, c))];
+            lines[l]
+                .chars()
+                .skip(r.start)
+                .take(c - r.start)
+                .map(cw)
+                .sum::<usize>()
+        };
+        // The char of row `ri` under screen column `x`.
+        let at_x = |ri: usize, x: usize| {
+            let r = rows[ri];
+            let mut col = r.start;
+            let mut acc = 0;
+            for (i, c) in lines[r.line]
+                .chars()
+                .enumerate()
+                .skip(r.start)
+                .take(r.end - r.start)
+            {
+                if acc > x {
+                    break;
+                }
+                col = i;
+                acc += cw(c);
+            }
+            (r.line, col.min(last_col(r.line)))
+        };
+
+        if let Some(p) = self.view.pending.take() {
+            let n = std::mem::take(&mut self.view.count);
+            match (p, key) {
+                ('g', Key::Char('g')) => {
+                    let l = n.max(1).min(lines.len()) - 1;
+                    self.view.cursor = (l, first_non_blank(&lines[l]));
+                    self.view.want_x = None;
+                }
+                ('y', Key::Char('y')) => {
+                    let l = self.view.cursor.0;
+                    let end = (l + n.max(1)).min(lines.len());
+                    return TextAction::Yank {
+                        text: lines[l..end].join("\n") + "\n",
+                        linewise: true,
+                    };
+                }
+                _ => {}
+            }
+            self.follow_cursor(&rows, height);
+            return TextAction::None;
+        }
+        if let Key::Char(c @ '0'..='9') = key {
+            if c != '0' || self.view.count > 0 {
+                self.view.count = (self.view.count * 10 + (c as usize - '0' as usize)).min(99_999);
+                return TextAction::None;
+            }
+        }
+        let raw = std::mem::take(&mut self.view.count);
+        let n = raw.max(1);
+        let cur = self.view.cursor;
+        let mut keep_want = false;
+        let mut follow_top = false;
+        match key {
+            Key::Esc if self.view.visual.is_some() => self.view.visual = None,
+            Key::Esc | Key::Char('q') | Key::Ctrl('c') | Key::Enter => return TextAction::Close,
+            Key::Tab | Key::Ctrl('w') => return TextAction::Unfocus,
+            Key::Char(':') => return TextAction::PassThrough,
+            Key::Char('h') | Key::Left | Key::Backspace => {
+                self.view.cursor.1 = cur.1.saturating_sub(n);
+            }
+            Key::Char('l') | Key::Right | Key::Char(' ') => {
+                self.view.cursor.1 = (cur.1 + n).min(last_col(cur.0));
+            }
+            Key::Char('j')
+            | Key::Down
+            | Key::Ctrl('n')
+            | Key::Char('k')
+            | Key::Up
+            | Key::Ctrl('p') => {
+                let down = matches!(key, Key::Char('j') | Key::Down | Key::Ctrl('n'));
+                let ri = row_of(cur);
+                let to = if down {
+                    (ri + n).min(rows.len() - 1)
+                } else {
+                    ri.saturating_sub(n)
+                };
+                let x = *self.view.want_x.get_or_insert(x_of(cur));
+                self.view.cursor = at_x(to, x);
+                keep_want = true;
+            }
+            Key::Char('0') | Key::Home => self.view.cursor.1 = 0,
+            Key::Char('^') => self.view.cursor.1 = first_non_blank(&lines[cur.0]),
+            Key::Char('$') | Key::End => {
+                let l = (cur.0 + n - 1).min(lines.len() - 1);
+                self.view.cursor = (l, last_col(l));
+                self.view.want_x = Some(usize::MAX);
+                keep_want = true;
+            }
+            Key::Char(c @ ('w' | 'W' | 'b' | 'B' | 'e' | 'E')) => {
+                let mut p = cur;
+                for _ in 0..n {
+                    p = word_motion(&lines, p, c);
+                }
+                self.view.cursor = p;
+            }
+            Key::Char('G') => {
+                let l = if raw > 0 {
+                    raw.min(lines.len()) - 1
+                } else {
+                    lines.len() - 1
+                };
+                self.view.cursor = (l, first_non_blank(&lines[l]));
+            }
+            Key::Char(c @ ('g' | 'y')) if c == 'g' || self.view.visual.is_none() => {
+                self.view.pending = Some(c);
+                self.view.count = raw;
+                return TextAction::None;
+            }
+            Key::Char('H' | 'M' | 'L') => {
+                let top = self.top.min(rows.len() - 1);
+                let bottom = (top + height - 1).min(rows.len() - 1);
+                let ri = match key {
+                    Key::Char('H') => top,
+                    Key::Char('L') => bottom,
+                    _ => (top + bottom) / 2,
+                };
+                self.view.cursor = at_x(ri, 0);
+            }
+            Key::Ctrl('d' | 'u' | 'f' | 'b' | 'e' | 'y') => {
+                let page = match key {
+                    Key::Ctrl('d' | 'u') => (height / 2).max(1),
+                    Key::Ctrl('f' | 'b') => height.saturating_sub(2).max(1),
+                    _ => n,
+                } as isize;
+                let delta = if matches!(key, Key::Ctrl('u' | 'b' | 'y')) {
+                    -page
+                } else {
+                    page
+                };
+                let max_top = rows.len().saturating_sub(height) as isize;
+                self.top = (self.top as isize + delta).clamp(0, max_top) as usize;
+                if matches!(key, Key::Ctrl('e' | 'y')) {
+                    follow_top = true;
+                } else {
+                    let ri = (row_of(cur) as isize + delta).clamp(0, rows.len() as isize - 1);
+                    let x = *self.view.want_x.get_or_insert(x_of(cur));
+                    self.view.cursor = at_x(ri as usize, x);
+                    keep_want = true;
+                }
+            }
+            Key::Char(c @ ('v' | 'V')) => {
+                let linewise = c == 'V';
+                self.view.visual = match self.view.visual {
+                    Some(v) if v.linewise == linewise => None,
+                    Some(v) => Some(Visual { linewise, ..v }),
+                    None => Some(Visual {
+                        linewise,
+                        anchor: cur,
+                    }),
+                };
+            }
+            Key::Char('o') if self.view.visual.is_some() => {
+                if let Some(v) = self.view.visual.as_mut() {
+                    self.view.cursor = std::mem::replace(&mut v.anchor, cur);
+                }
+            }
+            Key::Char('y' | 'Y') if self.view.visual.is_some() => {
+                let (text, linewise) = self.selection_text().unwrap_or_default();
+                let start = self.selection().map_or(cur, |s| s.0);
+                self.view.visual = None;
+                self.view.cursor = if linewise {
+                    (start.0, cur.1.min(last_col(start.0)))
+                } else {
+                    start
+                };
+                self.follow_cursor(&rows, height);
+                return TextAction::Yank { text, linewise };
+            }
+            Key::Char('Y') => {
+                let end = (cur.0 + n).min(lines.len());
+                return TextAction::Yank {
+                    text: lines[cur.0..end].join("\n") + "\n",
+                    linewise: true,
+                };
+            }
+            _ => {}
+        }
+        if !keep_want {
+            self.view.want_x = None;
+        }
+        if follow_top {
+            // Scrolling drags the cursor along to stay on screen.
+            let ri = row_of(self.view.cursor);
+            let lo = self.top;
+            let hi = (self.top + height - 1).min(rows.len() - 1);
+            if ri < lo || ri > hi {
+                let x = x_of(self.view.cursor);
+                self.view.cursor = at_x(ri.clamp(lo, hi), x);
+            }
+        } else {
+            self.follow_cursor(&rows, height);
+        }
+        TextAction::None
+    }
+
+    /// Scrolls just enough to keep the cursor's row among the `height`
+    /// visible ones.
+    fn follow_cursor(&mut self, rows: &[WrapRow], height: usize) {
+        let (l, c) = self.view.cursor;
+        let ri = rows
+            .iter()
+            .rposition(|r| r.line == l && r.start <= c)
+            .unwrap_or(0);
+        if ri < self.top {
+            self.top = ri;
+        } else if ri >= self.top + height {
+            self.top = ri + 1 - height;
+        }
+    }
+}
+
+fn first_non_blank(line: &str) -> usize {
+    line.chars().position(|c| !c.is_whitespace()).unwrap_or(0)
+}
+
+/// One `w`/`b`/`e` (or `W`/`B`/`E`) step from `p` over `lines`, with line
+/// breaks counting as blanks and an empty line as a word of its own.
+fn word_motion(lines: &[String], p: (usize, usize), motion: char) -> (usize, usize) {
+    let big = motion.is_ascii_uppercase();
+    // Flattened positions; `None` marks the break between two lines.
+    let mut pos: Vec<Option<(usize, usize)>> = Vec::new();
+    let mut cls: Vec<u8> = Vec::new();
+    let mut here = 0;
+    for (l, line) in lines.iter().enumerate() {
+        if l > 0 {
+            pos.push(None);
+            cls.push(0);
+        }
+        if line.is_empty() {
+            if (l, 0) == p {
+                here = pos.len();
+            }
+            pos.push(Some((l, 0)));
+            cls.push(3);
+        }
+        for (c, ch) in line.chars().enumerate() {
+            if (l, c) == p {
+                here = pos.len();
+            }
+            pos.push(Some((l, c)));
+            cls.push(class(ch, big));
+        }
+    }
+    let n = pos.len();
+    let mut i = here;
+    match motion.to_ascii_lowercase() {
+        'w' => {
+            let c = cls[i];
+            if c != 0 {
+                while i < n && cls[i] == c && pos[i].is_some() {
+                    i += 1;
+                }
+            }
+            while i < n && cls[i] == 0 {
+                i += 1;
+            }
+            if i >= n {
+                i = n - 1;
+            }
+        }
+        'e' => {
+            if i + 1 < n {
+                i += 1;
+            }
+            while i + 1 < n && cls[i] == 0 {
+                i += 1;
+            }
+            let c = cls[i];
+            while i + 1 < n && cls[i + 1] == c && c != 0 && c != 3 {
+                i += 1;
+            }
+        }
+        _ => {
+            i = i.saturating_sub(1);
+            while i > 0 && cls[i] == 0 {
+                i -= 1;
+            }
+            let c = cls[i];
+            while i > 0 && cls[i - 1] == c && c != 3 {
+                i -= 1;
+            }
+        }
+    }
+    pos[i].unwrap_or(p)
+}
+
+/// Key handling for a focused text float; see `Float::text_key`.
+fn handle_text(ed: &mut Editor, key: Key) -> bool {
+    let Some(f) = ed.float.as_mut() else {
+        return false;
+    };
+    match f.text_key(key) {
+        TextAction::None => {}
+        TextAction::Close => ed.close_float(),
+        TextAction::Unfocus => f.focused = false,
+        TextAction::PassThrough => {
+            f.focused = false;
+            return false;
+        }
+        TextAction::Yank { text, linewise } => {
+            if !ed.config.clipboard_unnamedplus {
+                crate::clipboard::copy(&text);
+            }
+            let n = text.trim_end_matches('\n').lines().count().max(1);
+            let chars = text.chars().count();
+            ed.registers.yank(None, text, linewise);
+            ed.set_message(match (linewise, n) {
+                (true, 1) => "Yanked 1 line".to_string(),
+                (true, _) => format!("Yanked {n} lines"),
+                (false, _) => format!("Yanked {chars} chars"),
+            });
+        }
+    }
+    true
 }
 
 #[cfg(test)]
@@ -661,5 +1247,168 @@ mod tests {
         assert_eq!(outer_width(40), 32);
         assert_eq!(outer_width(20), 20);
         assert_eq!(outer_width(300), 100);
+    }
+
+    fn doc(text: &str, width: usize, height: usize) -> Float {
+        let f = Float::text(
+            "Hover",
+            text.lines().map(str::to_string).collect(),
+            (0, 0, 0),
+        );
+        f.view.layout.set((width, height));
+        f
+    }
+
+    fn press(f: &mut Float, keys: &str) -> TextAction {
+        let mut last = TextAction::None;
+        for c in keys.chars() {
+            last = f.text_key(match c {
+                '\x1b' => Key::Esc,
+                c => Key::Char(c),
+            });
+        }
+        last
+    }
+
+    #[test]
+    fn wrap_breaks_at_spaces_and_mid_word_only_when_it_must() {
+        let lines = vec![
+            "aaa bbb ccc".to_string(),
+            String::new(),
+            "abcdefghij".to_string(),
+        ];
+        let rows = wrap_rows(&lines, 7);
+        let spans: Vec<_> = rows.iter().map(|r| (r.line, r.start, r.end)).collect();
+        assert_eq!(
+            spans,
+            vec![(0, 0, 8), (0, 8, 11), (1, 0, 0), (2, 0, 7), (2, 7, 10)]
+        );
+    }
+
+    #[test]
+    fn tidy_doc_lines_trims_and_collapses_blank_runs() {
+        assert_eq!(
+            tidy_doc_lines("\n\nfn a()  \n\n\n\ndocs\n\n"),
+            vec!["fn a()", "", "docs"]
+        );
+        assert!(tidy_doc_lines(" \n\t\n").is_empty());
+    }
+
+    #[test]
+    fn dollar_zero_caret_and_word_motions() {
+        let mut f = doc("  fn foo(bar: u8)\nnext line", 80, 10);
+        press(&mut f, "$");
+        assert_eq!(f.view.cursor, (0, 16));
+        press(&mut f, "0");
+        assert_eq!(f.view.cursor, (0, 0));
+        press(&mut f, "^");
+        assert_eq!(f.view.cursor, (0, 2));
+        press(&mut f, "w");
+        assert_eq!(f.view.cursor, (0, 5), "fn -> foo");
+        press(&mut f, "w");
+        assert_eq!(f.view.cursor, (0, 8), "foo -> (");
+        press(&mut f, "e");
+        assert_eq!(
+            f.view.cursor,
+            (0, 11),
+            "from a one-char word, e goes to the end of the next"
+        );
+        press(&mut f, "$w");
+        assert_eq!(f.view.cursor, (1, 0), "w crosses the line break");
+        press(&mut f, "b");
+        assert_eq!(f.view.cursor, (0, 16));
+        press(&mut f, "2W");
+        assert_eq!(f.view.cursor, (1, 5));
+        press(&mut f, "gg");
+        assert_eq!(f.view.cursor, (0, 2));
+        press(&mut f, "G");
+        assert_eq!(f.view.cursor, (1, 0));
+    }
+
+    #[test]
+    fn j_and_k_move_by_wrapped_row_keeping_the_column() {
+        // Width 7: "aaa bbb ccc" wraps to "aaa bbb " / "ccc" (the space hangs).
+        let mut f = doc("aaa bbb ccc\nxy", 7, 10);
+        press(&mut f, "ll");
+        press(&mut f, "j");
+        assert_eq!(f.view.cursor, (0, 10), "second row of the same line");
+        press(&mut f, "j");
+        assert_eq!(f.view.cursor, (1, 1), "clamped to the short line");
+        press(&mut f, "k");
+        assert_eq!(f.view.cursor, (0, 10), "the wanted column comes back");
+        press(&mut f, "$j");
+        assert_eq!(f.view.cursor, (1, 1));
+    }
+
+    #[test]
+    fn scrolling_follows_the_cursor() {
+        let text: String = (0..30).map(|i| format!("line {i}\n")).collect();
+        let mut f = doc(&text, 40, 5);
+        press(&mut f, "7j");
+        assert_eq!(f.view.cursor.0, 7);
+        assert_eq!(f.top, 3);
+        f.text_key(Key::Ctrl('d'));
+        assert_eq!((f.view.cursor.0, f.top), (9, 5));
+        press(&mut f, "G");
+        assert_eq!(f.top, 25);
+        f.text_key(Key::Ctrl('y'));
+        f.text_key(Key::Ctrl('y'));
+        assert_eq!(f.top, 23);
+        assert_eq!(f.view.cursor.0, 27, "dragged back on screen");
+    }
+
+    #[test]
+    fn visual_selection_yanks_charwise_and_linewise() {
+        let mut f = doc("hello world\nsecond line\nthird", 80, 10);
+        press(&mut f, "wvj");
+        assert_eq!(f.selected_cols(0), Some((6, 11)));
+        assert_eq!(f.selected_cols(1), Some((0, 7)));
+        assert_eq!(f.selected_cols(2), None);
+        assert_eq!(
+            press(&mut f, "y"),
+            TextAction::Yank {
+                text: "world\nsecond ".into(),
+                linewise: false
+            }
+        );
+        assert!(f.view.visual.is_none());
+        assert_eq!(f.view.cursor, (0, 6));
+        assert_eq!(
+            press(&mut f, "Vjy"),
+            TextAction::Yank {
+                text: "hello world\nsecond line\n".into(),
+                linewise: true
+            }
+        );
+        assert_eq!(
+            press(&mut f, "jyy"),
+            TextAction::Yank {
+                text: "second line\n".into(),
+                linewise: true
+            }
+        );
+        // Esc leaves visual mode first, then closes.
+        press(&mut f, "v");
+        assert_eq!(press(&mut f, "\x1b"), TextAction::None);
+        assert!(f.view.visual.is_none());
+        assert_eq!(press(&mut f, "\x1b"), TextAction::Close);
+    }
+
+    #[test]
+    fn text_box_fits_the_content_with_margins() {
+        let f = doc("a short line", 0, 0);
+        // Content 12 + 2*pad 2 + border 2 = 18, but the hints need more.
+        let (w, h) = f.text_box(100, 20);
+        assert_eq!(w, "q close · v/V select · y yank".chars().count() + 5);
+        assert_eq!(h, 1 + 2 * TEXT_PAD_Y);
+        let long = "word ".repeat(40);
+        let f = doc(&long, 0, 0);
+        let (w, h) = f.text_box(60, 20);
+        assert_eq!(w, 60, "capped, then wrapped");
+        assert_eq!(
+            h,
+            wrap_rows(f.text_lines(), 60 - 2 - 2 * TEXT_PAD_X).len() + 2 * TEXT_PAD_Y
+        );
+        assert_eq!(f.text_box(60, 3).1, 3, "height capped");
     }
 }

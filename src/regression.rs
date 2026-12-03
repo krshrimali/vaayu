@@ -15443,6 +15443,7 @@ fn float_terminal_editor(script: &str, ready: &str) -> (Editor, u64) {
         anchor: (e.buf().id, 0, 0),
         beside_tree: false,
         at_screen: None,
+        view: Default::default(),
     });
     e.float_rect.set(Some(crate::windows::Rect {
         x: 10,
