@@ -1916,7 +1916,7 @@ pub fn draw<W: Write>(
                         .term_select
                         .as_ref()
                         .filter(|s| {
-                            s.terminal == id && s.pane == i && s.offset == pty.scroll_offset()
+                            s.terminal == id && s.pane == Some(i) && s.offset == pty.scroll_offset()
                         })
                         .and_then(|s| s.span())
                         .map(|span| (span, ed.theme.selection_bg));
@@ -4210,7 +4210,13 @@ fn draw_float(
                 width: inner_w,
                 height: inner_h,
             };
-            if let Some((x, y)) = draw_terminal_pane(frame, pty, term_rect, None, None)? {
+            let selection = ed
+                .term_select
+                .as_ref()
+                .filter(|s| s.terminal == id && s.pane.is_none() && s.offset == pty.scroll_offset())
+                .and_then(|s| s.span())
+                .map(|span| (span, ed.theme.selection_bg));
+            if let Some((x, y)) = draw_terminal_pane(frame, pty, term_rect, None, selection)? {
                 focus = Some((x, y));
             }
         }
