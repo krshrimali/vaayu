@@ -2919,6 +2919,7 @@ fn spellcheck_command_lists_misspelled_words_only() {
 #[test]
 fn increment_and_decrement_numbers() {
     let mut e = editor("count: 41\n");
+    e.config.ctrl_a_select_all = false;
     e.feed_key(Key::Ctrl('a'));
     assert_eq!(e.buf().line_text(0), "count: 42");
     e.feed_key(Key::Ctrl('a'));
@@ -2930,6 +2931,7 @@ fn increment_and_decrement_numbers() {
 #[test]
 fn increment_preserves_zero_padding_and_count() {
     let mut e = editor("id 007\n");
+    e.config.ctrl_a_select_all = false;
     keys(&mut e, "5");
     e.feed_key(Key::Ctrl('a'));
     assert_eq!(e.buf().line_text(0), "id 012");
@@ -2937,6 +2939,7 @@ fn increment_preserves_zero_padding_and_count() {
 #[test]
 fn increment_searches_forward_on_current_line_only() {
     let mut e = editor("no digits here\nbut 9 on this one\n");
+    e.config.ctrl_a_select_all = false;
     e.feed_key(Key::Ctrl('a'));
     // No number on line 1 at/after the cursor: no-op, no crash, no
     // searching into line 2.
@@ -15087,6 +15090,7 @@ fn search_offsets_land_relative_to_the_match() {
 fn ctrl_a_handles_hex_binary_and_the_number_under_the_cursor() {
     let ctrl_a = |text: &str, pre: &str| {
         let mut e = editor(text);
+        e.config.ctrl_a_select_all = false;
         keys(&mut e, pre);
         e.feed_key(Key::Ctrl('a'));
         e.buf().rope.to_string()

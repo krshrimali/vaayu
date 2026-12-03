@@ -495,7 +495,9 @@ fn insert_mode_copy_last_insert_and_ctrl_o() {
         "abc\nabx\n"
     );
     assert_eq!(text(&at("x\nabc\n", 0, 0, "i<C-e><Esc>")), "ax\nabc\n");
-    let e = at("\n", 0, 0, "ihi<Esc>o<C-a>!<Esc>");
+    let mut e = editor("\n");
+    e.config.ctrl_a_select_all = false;
+    feed(&mut e, "ihi<Esc>o<C-a>!<Esc>");
     assert_eq!(text(&e), "hi\nhi!\n");
     let mut e = at("abc def\n", 0, 0, "A!<C-o>0");
     assert_eq!(e.mode, Mode::Insert);
@@ -957,4 +959,55 @@ fn visual_marks_find_repeat_and_brackets() {
     assert_eq!((e.visual_anchor, e.cursor()), (Some((0, 10)), (0, 1)));
     let e = at("{\n  x\n}\n", 1, 2, "v]}");
     assert_eq!(e.cursor(), (2, 0));
+}
+
+#[test]
+fn ctrl_a_selects_all_in_normal_visual_and_insert() {
+    use crate::mode::VisualKind;
+    let t = "one\ntwo 41\nthree\n";
+    let whole = |e: &Editor| {
+        assert_eq!(e.mode, Mode::Visual(VisualKind::Line));
+        assert_eq!((e.visual_anchor, e.cursor().0), (Some((0, 0)), 2));
+    };
+    let e = at(t, 1, 0, "<C-a>");
+    whole(&e);
+    assert_eq!(text(&e), t, "no increment");
+    whole(&at(t, 1, 1, "vl<C-a>"));
+    whole(&at(t, 1, 0, "<C-v>j<C-a>"));
+
+    // From Insert: the typed text stays, Insert ends as with Esc.
+    let e = at(t, 0, 3, "a!<C-a>");
+    whole(&e);
+    assert_eq!(text(&e), "one!\ntwo 41\nthree\n");
+    let mut e = at(t, 0, 3, "a!<C-a>d");
+    assert_eq!(text(&e), "");
+    feed(&mut e, "u");
+    assert_eq!(
+        text(&e),
+        "one!\ntwo 41\nthree\n",
+        "the insert and the delete undo apart"
+    );
+
+    // Then y yanks it all.
+    let mut e = at(t, 0, 0, "<C-a>y");
+    assert_eq!(
+        e.registers.get(None).map(|r| r.text.clone()),
+        Some(t.to_string())
+    );
+}
+
+#[test]
+fn ctrl_a_select_all_off_restores_vim_ctrl_a() {
+    let mut e = editor("two 41\n");
+    feed(&mut e, ":set noctrl_a_select_all<CR><C-a>");
+    assert_eq!((text(&e), e.mode), ("two 42\n".to_string(), Mode::Normal));
+    feed(&mut e, "v<C-a>");
+    assert!(matches!(e.mode, Mode::Visual(_)));
+    assert_eq!(
+        e.visual_anchor,
+        Some(e.cursor()),
+        "Visual Ctrl-A does not select all"
+    );
+    feed(&mut e, "<Esc>:set ctrl_a_select_all<CR><C-a>");
+    assert!(matches!(e.mode, Mode::Visual(_)));
 }

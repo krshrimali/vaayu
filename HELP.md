@@ -303,7 +303,7 @@ Insert Ctrl-T Ctrl-D   Indent / dedent the line · Ctrl-H Backspace · Ctrl-J En
 Insert Ctrl-R {reg}    Insert a register (Ctrl-R Ctrl-W: word under cursor)
 Insert Ctrl-V {key}    Insert a key literally, or Ctrl-V u00e9 / x41 / 065
 Insert Ctrl-K {a}{b}   Digraph (e' é, a* α, -> →, Eu €, OK ✓, …)
-Insert Ctrl-A / Ctrl-@ Insert the last inserted text (Ctrl-@ also leaves)
+Insert Ctrl-@          Insert the last inserted text and leave Insert
 Insert Ctrl-E / Ctrl-Y Copy the character below / above the cursor
 Insert Ctrl-O          Run one Normal-mode command, then keep inserting
 Insert Ctrl-N / Ctrl-P Complete the word from the buffer (and LSP)
@@ -682,8 +682,12 @@ Insert Ctrl-U          Deletes what this Insert typed on the line first,
 Persistent undo         :w saves undo history to .vaayu/undo/; u after a
                         restart on the same file restores it, unless the
                         file changed on disk since (checked by content hash).
-Ctrl-A / Ctrl-X        Increment / decrement the next number on the line;
-                       a count multiplies it; zero-padded width preserved.
+Ctrl-A                 Select entire buffer, from Normal, Visual or Insert,
+                       as in other editors. With ctrl_a_select_all=false it
+                       is Vim's: increment the next number on the line (in
+                       Insert: insert the last inserted text).
+Ctrl-X                 Decrement the next number on the line; a count
+                       multiplies it; zero-padded width preserved.
 ,a                     Select entire buffer (Visual line-wise)
 Visual > / <           Indents and keeps the selection, so repeated presses
                        (or a count) keep indenting the same block.

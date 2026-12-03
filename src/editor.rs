@@ -1874,6 +1874,15 @@ impl Editor {
         self.mode = Mode::Insert;
     }
 
+    /// Select the whole buffer, linewise (`ggVG`): `,a` and Ctrl-A.
+    pub fn select_all(&mut self) {
+        let last = self.buf().line_count().saturating_sub(1);
+        self.visual_anchor = Some((0, 0));
+        self.set_cursor(last, 0);
+        self.mode = Mode::Visual(VisualKind::Line);
+        self.pending.reset();
+    }
+
     pub fn enter_normal(&mut self) {
         self.mode = Mode::Normal;
         let (l, c) = self.cursor();

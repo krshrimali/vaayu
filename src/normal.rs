@@ -627,6 +627,7 @@ pub fn handle(ed: &mut Editor, key: Key) {
             ed.pending.reset();
             ed.finish_change_recording();
         }
+        Key::Ctrl('a') if ed.config.ctrl_a_select_all => ed.select_all(),
         Key::Ctrl('a') => increment(ed, 1),
         Key::Ctrl('x') => increment(ed, -1),
         Key::Char('K') => {
