@@ -4133,11 +4133,24 @@ fn draw_float(
         f.wanted_height(source.len())
             .min(height.saturating_sub(3).max(1))
     };
+    let is_text = matches!(f.body, crate::float::FloatBody::Text(_));
+    // A text float is fitted to its content (plus margins), wrapping only
+    // what's wider than the screen allows.
+    let fit = |max_w: usize| -> (usize, usize) {
+        if is_text {
+            let max_h = (height * 3 / 5)
+                .max(crate::float::MAX_INNER_HEIGHT)
+                .min(height.saturating_sub(3).max(1));
+            f.text_box(max_w, max_h)
+        } else {
+            (max_w, inner_h)
+        }
+    };
     let r = match beside {
         // Level with the tree row (not below it), within the columns
         // beside the sidebar.
         Some((x, cols, row)) => {
-            let w = crate::float::outer_width(width).min(cols);
+            let (w, inner_h) = fit(crate::float::outer_width(width).min(cols));
             let mut r =
                 crate::float::place((0, row.saturating_sub(1)), w, inner_h + 2, cols, height);
             r.x += x;
@@ -4154,6 +4167,7 @@ fn draw_float(
                     height: h,
                 }
             } else {
+                let (w, inner_h) = fit(w);
                 crate::float::place(anchor, w, inner_h + 2, width, height)
             }
         }
@@ -4174,6 +4188,19 @@ fn draw_float(
     };
     let hints = if matches!(f.body, crate::float::FloatBody::Terminal { .. }) {
         "Esc close · Ctrl-W unfocus · type to shell".to_string()
+    } else if is_text {
+        let rows = crate::float::wrap_rows(f.text_lines(), text_wrap_width(inner_w)).len();
+        let shown = text_shown_rows(inner_h);
+        if rows > shown {
+            let (l, c) = f.view.cursor;
+            let at = crate::float::wrap_rows(f.text_lines(), text_wrap_width(inner_w))
+                .iter()
+                .rposition(|r| r.line == l && r.start <= c)
+                .unwrap_or(0);
+            format!("{}/{} · {}", at + 1, rows, f.text_hints())
+        } else {
+            f.text_hints().to_string()
+        }
     } else if !f.focused {
         ",pf focus · Esc close".to_string()
     } else if f.selected_entry().is_some() {
@@ -4221,13 +4248,20 @@ fn draw_float(
             }
         }
     }
-    let rows = if terminal_id.is_some() {
+    if is_text {
+        focus = draw_text_float_body(frame, ed, f, r, border)?;
+    }
+    let rows = if terminal_id.is_some() || is_text {
         Vec::new()
     } else {
         f.rows(&source, &ed.project_root, inner_h)
     };
     let tab = ed.buf().tabstop.max(1);
-    for i in 0..if terminal_id.is_some() { 0 } else { inner_h } {
+    for i in 0..if terminal_id.is_some() || is_text {
+        0
+    } else {
+        inner_h
+    } {
         let y = r.y + 1 + i;
         let (text, bg) = match rows.get(i) {
             Some(row) => {
@@ -4275,6 +4309,134 @@ fn draw_float(
         ed.theme.float_bg,
     )?;
     Ok(f.focused.then(|| focus.unwrap_or((r.x + 1, r.y + 1))))
+}
+/// Columns a text float's text wraps at inside `inner_w` (its margins
+/// taken off).
+fn text_wrap_width(inner_w: usize) -> usize {
+    inner_w.saturating_sub(2 * crate::float::TEXT_PAD_X).max(1)
+}
+/// Blank rows above and below a text float's text: none when the box is
+/// too short to spare them.
+fn text_pad_y(inner_h: usize) -> usize {
+    if inner_h >= 3 + 2 * crate::float::TEXT_PAD_Y {
+        crate::float::TEXT_PAD_Y
+    } else {
+        0
+    }
+}
+fn text_shown_rows(inner_h: usize) -> usize {
+    inner_h.saturating_sub(2 * text_pad_y(inner_h)).max(1)
+}
+/// Paints a text float's side rails and wrapped, padded text with the
+/// visual selection highlighted. Returns the cursor's screen cell.
+fn draw_text_float_body(
+    frame: &mut [Vec<u8>],
+    ed: &Editor,
+    f: &crate::float::Float,
+    r: Rect,
+    border: Color,
+) -> io::Result<Option<(usize, usize)>> {
+    let inner_w = r.width.saturating_sub(2);
+    let inner_h = r.height.saturating_sub(2);
+    let wrap = text_wrap_width(inner_w);
+    let pad_y = text_pad_y(inner_h);
+    let shown = text_shown_rows(inner_h);
+    f.view.layout.set((wrap, shown));
+    let lines = f.text_lines();
+    let rows = crate::float::wrap_rows(lines, wrap);
+    let (cl, cc) = f.view.cursor;
+    let cursor_row = rows
+        .iter()
+        .rposition(|w| w.line == cl && w.start <= cc)
+        .unwrap_or(0);
+    // The key handler keeps the cursor in view; after a resize re-wraps
+    // the text, keep it in view here too.
+    let mut top = f.top.min(rows.len().saturating_sub(1));
+    if cursor_row < top {
+        top = cursor_row;
+    } else if cursor_row >= top + shown {
+        top = cursor_row + 1 - shown;
+    }
+    let bg = ed.theme.float_bg;
+    let fg = contrast_on(bg);
+    let sel_bg = ed.theme.selection_bg;
+    let sel_fg = contrast_on(sel_bg);
+    let mut focus = None;
+    for i in 0..inner_h {
+        let y = r.y + 1 + i;
+        float_border_row(frame, y, r.x, "│", border, bg)?;
+        float_border_row(frame, y, r.x + 1 + inner_w, "│", border, bg)?;
+        let Some(line) = frame.get_mut(y) else {
+            continue;
+        };
+        queue!(
+            line,
+            MoveTo((r.x + 1) as u16, y as u16),
+            SetBackgroundColor(fixed_bg(bg)),
+            SetForegroundColor(fg),
+            Print(" ".repeat(inner_w))
+        )?;
+        let Some(row) = i
+            .checked_sub(pad_y)
+            .filter(|&k| k < shown)
+            .and_then(|k| rows.get(top + k))
+        else {
+            queue!(line, ResetColor, SetAttribute(Attribute::Reset))?;
+            continue;
+        };
+        let chars: Vec<char> = lines[row.line].chars().collect();
+        let sel = f.selected_cols(row.line);
+        let x0 = r.x + 1 + crate::float::TEXT_PAD_X;
+        queue!(line, MoveTo(x0 as u16, y as u16))?;
+        let mut cells = 0;
+        let mut selected_now = false;
+        let paint_sel = |line: &mut Vec<u8>, on: bool| -> io::Result<()> {
+            if on {
+                queue!(
+                    line,
+                    SetBackgroundColor(fixed_bg(sel_bg)),
+                    SetForegroundColor(sel_fg)
+                )
+            } else {
+                queue!(
+                    line,
+                    SetBackgroundColor(fixed_bg(bg)),
+                    SetForegroundColor(fg)
+                )
+            }
+        };
+        let in_sel = |c: usize| sel.is_some_and(|(s, e)| c >= s && c < e);
+        for (c, &ch) in chars.iter().enumerate().take(row.end).skip(row.start) {
+            let w = UnicodeWidthChar::width(ch).unwrap_or(0);
+            if cells + w > wrap {
+                break;
+            }
+            let on = in_sel(c);
+            if on != selected_now {
+                paint_sel(line, on)?;
+                selected_now = on;
+            }
+            if row.line == cl && c == cc {
+                focus = Some((x0 + cells, y));
+            }
+            queue!(line, Print(ch))?;
+            cells += w;
+        }
+        // An empty line in the selection still shows a selected cell, as
+        // in Vim.
+        if row.start == row.end && in_sel(0) {
+            paint_sel(line, true)?;
+            queue!(line, Print(' '))?;
+        }
+        if row.line == cl
+            && focus.is_none()
+            && (cc >= row.start && (cc < row.end || row.start == row.end))
+        {
+            focus = Some((x0 + cells.min(wrap.saturating_sub(1)), y));
+        }
+        queue!(line, ResetColor, SetAttribute(Attribute::Reset))?;
+    }
+    Ok(focus)
 }
 fn float_border_row(
     frame: &mut [Vec<u8>],
