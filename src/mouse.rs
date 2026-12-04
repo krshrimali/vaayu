@@ -992,6 +992,10 @@ fn tree_release(ed: &mut Editor, m: &MouseEvent) {
 /// Follows the pointer for hover on mouse rest: a new word restarts the
 /// wait and closes a hover shown for the previous one.
 fn track_rest(ed: &mut Editor, m: &MouseEvent) {
+    if !ed.config.mouse_hover {
+        ed.mouse_rest = None;
+        return;
+    }
     let (cols, rows) = grid(ed);
     let (x, y) = (m.column as usize, m.row as usize);
     let over_float = ed.float.as_ref().is_some_and(|f| f.at_screen.is_some())
@@ -1859,6 +1863,20 @@ mod tests {
         assert_eq!(e.minimap_hover, Some(0));
         handle(&mut e, ev(MouseEventKind::Moved, 10, 5));
         assert_eq!(e.minimap_hover, None);
+    }
+
+    #[test]
+    fn resting_on_a_word_waits_for_hover_only_with_mouse_hover_on() {
+        let mut e = editor("alpha beta\n");
+        e.screen_cols = 80;
+        e.terminal_rows = 24;
+        assert!(!e.config.mouse_hover, "off by default");
+        handle(&mut e, ev(MouseEventKind::Moved, GUTTER + 1, 0));
+        assert!(e.mouse_rest.is_none());
+        assert!(!e.tick_mouse_hover());
+        e.config.mouse_hover = true;
+        handle(&mut e, ev(MouseEventKind::Moved, GUTTER + 1, 0));
+        assert_eq!(e.mouse_rest.map(|r| r.pos), Some((0, 0)));
     }
 
     fn click(e: &mut Editor, x: u16, y: u16, modifiers: KeyModifiers) {

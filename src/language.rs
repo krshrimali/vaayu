@@ -683,6 +683,9 @@ impl Editor {
     /// Returns whether a request went out.
     pub fn tick_mouse_hover(&mut self) -> bool {
         const REST: std::time::Duration = std::time::Duration::from_millis(600);
+        if !self.config.mouse_hover {
+            return false;
+        }
         let Some(rest) = self.mouse_rest else {
             return false;
         };

@@ -90,6 +90,7 @@ Names, types, and defaults below are extracted from `Config` and its `Default` i
 | `minimap_render_characters` | `bool` | `true` | Draw Braille "characters" (4 lines per row) rather than half blocks (2 lines per row). VS Code `editor.minimap.renderCharacters`. Default on. |
 | `minimap_show_slider` | `String` | `"always"` | `"always"` or `"mouseover"`: when the viewport slider is shown. VS Code `editor.minimap.showSlider`. Default always. |
 | `minimap_section_headers` | `bool` | `true` | Show `MARK:` comments and `#region` markers as labels in the minimap. VS Code `showMarkSectionHeaders` / `showRegionSectionHeaders`. Default on. |
+| `mouse_hover` | `bool` | `false` | Show LSP hover docs when the mouse pointer rests on a word. `:set mousehover`. Default off. |
 | `refactor_preview` | `bool` | `false` | Preview an LSP rename's edits as a diff list and require `:renameapply` to commit, instead of applying the rename immediately. Default off. |
 | `winbar` | `bool` | `true` | Breadcrumbs: a per-pane top row with the file's folders, its name and (with a parsed tree) the enclosing declarations, `src › render.rs › impl Pane › fn draw`. Click a folder for its files, the file name for its top-level symbols, a symbol for its siblings; right-click for path and pane actions. `:set nowinbar` hides it. |
 | `global_statusline` | `bool` | `false` | Use one global statusline at the bottom for the active window instead of a status line per split (Vim's `laststatus=3`). Default off. |

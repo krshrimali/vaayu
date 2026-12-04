@@ -161,6 +161,9 @@ pub struct Config {
     /// Preview an LSP rename's edits as a diff list and require `:renameapply`
     /// to commit, instead of applying the rename immediately. Default off.
     pub refactor_preview: bool,
+    /// Show LSP hover docs when the mouse pointer rests on a word.
+    /// `:set mousehover`. Default off.
+    pub mouse_hover: bool,
     /// Show a winbar: a per-pane top row of clickable breadcrumbs, the file's
     /// folders, its name and (with a parsed tree) the enclosing declarations.
     /// Default on.
@@ -396,6 +399,7 @@ impl Default for Config {
             minimap_show_slider: "always".to_string(),
             minimap_section_headers: true,
             refactor_preview: false,
+            mouse_hover: false,
             winbar: true,
             global_statusline: false,
             tree_width: 32,
