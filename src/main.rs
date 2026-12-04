@@ -10,6 +10,7 @@ mod completion;
 mod config;
 mod conflict;
 mod context;
+mod diaglines;
 mod diff;
 mod display;
 mod editor;

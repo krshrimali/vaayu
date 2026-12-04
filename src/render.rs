@@ -163,6 +163,9 @@ struct DisplayRow {
     glyphs: std::rc::Rc<Vec<Glyph>>,
     start: usize,
     content: u64,
+    /// A diagnostic line drawn under `line` (`diagnostics_virtual_lines`)
+    /// rather than a row of its text; `glyphs` is then empty.
+    virt: Option<std::rc::Rc<crate::diaglines::VirtRow>>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -179,6 +182,9 @@ struct LayoutKey {
     insert: bool,
     /// Hash of the closed folds, so toggling a fold invalidates the cache.
     folds: u64,
+    /// Hash of the diagnostics drawn as lines under the code, 0 when
+    /// `diagnostics_virtual_lines` is off.
+    virt: u64,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -697,6 +703,7 @@ fn layout(
         tab: b.tabstop,
         insert: matches!(ed.mode, Mode::Insert),
         folds: b.folds_stamp(),
+        virt: diag_lines_stamp(ed, b),
     };
     {
         let mut cache = ed.layout_cache.borrow_mut();
@@ -709,6 +716,7 @@ fn layout(
         }
     }
     let mut display = Vec::new();
+    let diag_lines = diag_lines_by_line(ed, b);
     let end_line = b.line_count().max(if matches!(ed.mode, Mode::Insert) {
         b.rope.len_lines()
     } else {
@@ -733,9 +741,42 @@ fn layout(
                 glyphs: gs.clone(),
                 start: *start,
                 content,
+                virt: None,
             });
             if display.len() >= rows {
                 break 'lines;
+            }
+        }
+        if let Some(diags) = diag_lines.get(&line) {
+            let items = diags
+                .iter()
+                .map(|d| crate::diaglines::Item {
+                    cell: diag_cell(&parts, d.col),
+                    severity: d.severity,
+                    message: format!(
+                        "{:?}{}: {}",
+                        d.severity,
+                        crate::lsp::code_source_label(d),
+                        d.message
+                    ),
+                    col: d.col,
+                })
+                .collect();
+            for (i, row) in crate::diaglines::rows(items, width).into_iter().enumerate() {
+                use std::hash::{Hash, Hasher};
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                (line, i, &row).hash(&mut h);
+                display.push(DisplayRow {
+                    line,
+                    text: text.clone(),
+                    glyphs: std::rc::Rc::new(Vec::new()),
+                    start: 0,
+                    content: h.finish() | 1 << 63,
+                    virt: Some(std::rc::Rc::new(row)),
+                });
+                if display.len() >= rows {
+                    break 'lines;
+                }
             }
         }
     }
@@ -750,6 +791,63 @@ fn layout(
     (display, cursor)
 }
 
+/// The diagnostics drawn as lines under the code for `b`, by line: empty
+/// unless `diagnostics_virtual_lines` is on.
+fn diag_lines_by_line<'a>(
+    ed: &'a Editor,
+    b: &Buffer,
+) -> std::collections::HashMap<usize, Vec<&'a crate::lsp::Diagnostic>> {
+    let mut by_line: std::collections::HashMap<usize, Vec<_>> = Default::default();
+    if !ed.config.diagnostics_virtual_lines || ed.zen {
+        return by_line;
+    }
+    for d in b
+        .path
+        .as_ref()
+        .and_then(|p| ed.diagnostics.get(p))
+        .into_iter()
+        .flatten()
+    {
+        by_line.entry(d.line).or_default().push(d);
+    }
+    by_line
+}
+
+/// Hash of what `diag_lines_by_line` would draw, for the layout cache key.
+fn diag_lines_stamp(ed: &Editor, b: &Buffer) -> u64 {
+    use std::hash::{Hash, Hasher};
+    if !ed.config.diagnostics_virtual_lines || ed.zen {
+        return 0;
+    }
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for d in b
+        .path
+        .as_ref()
+        .and_then(|p| ed.diagnostics.get(p))
+        .into_iter()
+        .flatten()
+    {
+        (d.line, d.col, d.severity, &d.message).hash(&mut h);
+        d.raw["source"].as_str().hash(&mut h);
+        d.raw["code"].to_string().hash(&mut h);
+    }
+    h.finish() | 1
+}
+
+/// The screen cell, within its own row, that char column `col` of a line
+/// laid out as `parts` is drawn at; past the end, the cell after the last
+/// glyph.
+fn diag_cell(parts: &[(usize, std::rc::Rc<Vec<Glyph>>)], col: usize) -> usize {
+    for (start, gs) in parts {
+        if let Some(g) = gs.iter().find(|g| g.col >= col) {
+            return g.cell.saturating_sub(*start);
+        }
+    }
+    parts
+        .last()
+        .map_or(0, |(_, gs)| gs.iter().map(|g| g.width).sum())
+}
+
 fn display_cursor(display: &[DisplayRow], w: &Window, width: usize) -> Option<(usize, usize)> {
     let first = display.iter().position(|row| row.line == w.cursor.0)?;
     let (screen_row, row) = display
@@ -757,6 +855,7 @@ fn display_cursor(display: &[DisplayRow], w: &Window, width: usize) -> Option<(u
         .enumerate()
         .skip(first)
         .take_while(|(_, row)| row.line == w.cursor.0)
+        .filter(|(_, row)| row.virt.is_none())
         .filter(|(_, row)| {
             row.glyphs
                 .first()
@@ -787,7 +886,9 @@ pub fn clamp_cursor_to_view(ed: &mut Editor) {
         return;
     };
     let line = w.cursor.0.clamp(first.line, last.line);
-    let mut line_rows = display.iter().filter(|row| row.line == line);
+    let mut line_rows = display
+        .iter()
+        .filter(|row| row.line == line && row.virt.is_none());
     let Some(first) = line_rows.next() else {
         return;
     };
@@ -2497,6 +2598,29 @@ fn draw_pane(
             )?;
             continue;
         };
+        if let Some(v) = &d.virt {
+            target.logical[y] = None;
+            queue!(dest, Print(" ".repeat(gw)))?;
+            let mut used = 0;
+            for (text, severity) in &v.segs {
+                let shown = clip_tab(text, width.saturating_sub(used), b.tabstop);
+                if shown.is_empty() {
+                    break;
+                }
+                match severity {
+                    Some(s) => queue!(
+                        dest,
+                        SetForegroundColor(ed.theme.severity(*s)),
+                        Print(&shown),
+                        ResetColor
+                    )?,
+                    None => queue!(dest, Print(&shown))?,
+                }
+                used += shown.width();
+            }
+            queue!(dest, Print(" ".repeat(width.saturating_sub(used))))?;
+            continue;
+        }
         let diag = b
             .path
             .as_ref()
@@ -2786,26 +2910,28 @@ fn draw_pane(
         // currently holds should render normally either way, matching
         // Neovim's own update_in_insert semantics (existing diagnostics
         // stay visible while typing, only *new* ones wait).
-        let diag_text =
-            (ed.config.diagnostics_virtual_text && d.line == w.cursor.0 && b.id == ed.buf().id)
-                .then(|| {
-                    diag.map(|d2| {
-                        format!(
-                            "{:?}{}: {}",
-                            d2.severity,
-                            crate::lsp::code_source_label(d2),
-                            // One row: a multi-line message (rustc's
-                            // "expected X\nfound Y") joins with " · ".
-                            d2.message
-                                .lines()
-                                .map(str::trim)
-                                .filter(|l| !l.is_empty())
-                                .collect::<Vec<_>>()
-                                .join(" · ")
-                        )
-                    })
+        let diag_text = (ed.config.diagnostics_virtual_text
+            && !ed.config.diagnostics_virtual_lines
+            && d.line == w.cursor.0
+            && b.id == ed.buf().id)
+            .then(|| {
+                diag.map(|d2| {
+                    format!(
+                        "{:?}{}: {}",
+                        d2.severity,
+                        crate::lsp::code_source_label(d2),
+                        // One row: a multi-line message (rustc's
+                        // "expected X\nfound Y") joins with " · ".
+                        d2.message
+                            .lines()
+                            .map(str::trim)
+                            .filter(|l| !l.is_empty())
+                            .collect::<Vec<_>>()
+                            .join(" · ")
+                    )
                 })
-                .flatten();
+            })
+            .flatten();
         let blame = (ed.blame_toggle
             && b.id == ed.buf().id
             && d.line == w.cursor.0
@@ -3630,7 +3756,7 @@ fn draw_pane(
     // a preview of an unsubmitted substitute.
     if !ed.sub_preview.is_empty() && b.id == ed.buf().id {
         for (row, d) in display.iter().enumerate().take(n) {
-            if d.start != 0 {
+            if d.start != 0 || d.virt.is_some() {
                 continue; // only the first wrap segment of a line
             }
             if let Some(preview) = ed.sub_preview.get(&d.line) {
@@ -3651,7 +3777,7 @@ fn draw_pane(
     // RowSignature change (the inner lines are already gone from `display`).
     if !b.folds.is_empty() && !ed.zen {
         for (row, d) in display.iter().enumerate().take(n) {
-            if d.start != 0 {
+            if d.start != 0 || d.virt.is_some() {
                 continue;
             }
             if let Some(f) = b.closed_fold_starting_at(d.line) {
@@ -6444,6 +6570,10 @@ pub fn locate_click(
     let Some(d) = display.get(row_in_pane) else {
         return Some((pane, b.line_count().saturating_sub(1), 0));
     };
+    // A diagnostic line: its diagnostic's own position.
+    if let Some(v) = &d.virt {
+        return Some((pane, d.line, v.col));
+    }
     // `x_off` is pane-relative but each glyph's `cell` is absolute within
     // the source line, so offset the click by the row's own start cell --
     // otherwise wrapped continuation rows and horizontally-scrolled nowrap
@@ -6461,6 +6591,77 @@ pub fn locate_click(
 }
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn diagnostic_lines_draw_under_their_line_and_keep_the_cursor_on_text() {
+        let mut ed = crate::editor::Editor::new(crate::config::Config::default());
+        ed.config.winbar = false;
+        let path = std::path::PathBuf::from("/tmp/vaayu-diaglines-test.rs");
+        ed.buf_mut().path = Some(path.clone());
+        let text = "fn main() {\n    let x = foo(bar);\n}";
+        ed.buf_mut().insert_str_at(0, text);
+        let diag = |col: usize, message: &str| crate::lsp::Diagnostic {
+            line: 1,
+            col,
+            end_line: 1,
+            end_col: col + 3,
+            severity: crate::lsp::Severity::Error,
+            message: message.into(),
+            raw: serde_json::Value::Null,
+        };
+        ed.diagnostics
+            .insert(path, vec![diag(12, "no foo"), diag(16, "no bar")]);
+        ed.set_cursor(2, 0);
+        let (cols, rows) = (60, 12);
+        prepare_view(&mut ed, cols, rows);
+        let rect = ed.pane_rects(cols, rows)[0];
+        let dims = pane_dims(&ed, ed.buf(), rect);
+        let lines = |ed: &Editor| {
+            let (display, cursor) =
+                layout(ed, ed.buf(), &ed.capture_window(), dims.width, dims.rows);
+            let shown: Vec<String> = display
+                .iter()
+                .map(|d| match &d.virt {
+                    Some(v) => v.segs.iter().map(|(s, _)| s.as_str()).collect(),
+                    None => d.text.to_string(),
+                })
+                .collect();
+            (shown, cursor)
+        };
+        // Off by default: the code only.
+        assert_eq!(lines(&ed).0.len(), 3);
+        ed.config.diagnostics_virtual_lines = true;
+        let (shown, cursor) = lines(&ed);
+        assert_eq!(
+            shown,
+            [
+                "fn main() {",
+                "    let x = foo(bar);",
+                "            │   └──── Error: no bar",
+                "            └──── Error: no foo",
+                "}",
+            ]
+        );
+        assert_eq!(
+            cursor.map(|c| c.0),
+            Some(4),
+            "the cursor skips the diagnostic rows"
+        );
+        // Clicking a diagnostic row lands on its diagnostic.
+        let y = rect.y + dims.top_off + 3;
+        let x = rect.x + dims.gw + 20;
+        assert_eq!(locate_click(&ed, cols, rows, x, y), Some((0, 1, 12)));
+        let mut out = Vec::new();
+        draw(
+            &mut out,
+            &ed,
+            cols as u16,
+            rows as u16,
+            &mut FrameCache::new(),
+        )
+        .unwrap();
+        assert!(String::from_utf8_lossy(&out).contains("└──── Error: no foo"));
+    }
 
     #[test]
     fn wrap_detail_wraps_at_spaces_and_keeps_blank_lines() {

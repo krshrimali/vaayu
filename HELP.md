@@ -365,6 +365,13 @@ gpr / ,pr              Peek references: the locations listed above a
 diagnostics_virtual_text=false in config.toml turns off that virtual
                        text tail (the underline and gutter marker are
                        unaffected)
+,le / :set diagnosticlines
+                       Toggle diagnostic lines (lsp_lines.nvim): every
+                       diagnostic is drawn on its own line(s) under the
+                       code, "└──── message", with a connector pointing at
+                       its column; several on one line stack, rightmost
+                       first. Clicking one moves the cursor to it.
+                       diagnostics_virtual_lines=true turns it on at start
 diagnostics_update_in_insert=true makes new diagnostics update what's
                        shown immediately, even while still typing in
                        Insert mode (default false, matching Neovim: the

@@ -74,6 +74,18 @@ fn toggle_wrap(ed: &mut Editor) {
     ed.set_message(format!("wrap: {}", ed.config.wrap));
 }
 
+fn toggle_diagnostic_lines(ed: &mut Editor) {
+    ed.config.diagnostics_virtual_lines = !ed.config.diagnostics_virtual_lines;
+    ed.set_message(format!(
+        "diagnostic lines: {}",
+        if ed.config.diagnostics_virtual_lines {
+            "on"
+        } else {
+            "off"
+        }
+    ));
+}
+
 fn toggle_relnum(ed: &mut Editor) {
     ed.config.relativenumber = !ed.config.relativenumber;
     ed.set_message(format!("relativenumber: {}", ed.config.relativenumber));
@@ -389,6 +401,12 @@ pub static ACTIONS: &[Action] = &[
         title: "Diagnostics list",
         keys: "ld",
         handler: diagnostics,
+    },
+    Action {
+        id: "lsp.diagnostic_lines",
+        title: "Toggle diagnostics as lines under the code",
+        keys: "le",
+        handler: toggle_diagnostic_lines,
     },
     Action {
         id: "lsp.format",
