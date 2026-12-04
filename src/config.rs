@@ -272,6 +272,12 @@ pub struct Config {
     /// gutter's E/W/I marker and the underline on the diagnostic's own
     /// range are unaffected by this -- only the extra text tail.
     pub diagnostics_virtual_text: bool,
+    /// Draw every diagnostic as virtual lines under its own line, with a
+    /// connector pointing at its column (lsp_lines.nvim). While on, the
+    /// cursor line's `diagnostics_virtual_text` tail is not drawn, so the
+    /// message isn't shown twice. `,le` or `:set [no]diagnosticlines`
+    /// toggles it. Default off.
+    pub diagnostics_virtual_lines: bool,
     /// Whether newly published diagnostics update what's shown while in
     /// Insert mode. `false` (the default, matching Neovim's own default)
     /// means new diagnostics are still recorded but the visible set
@@ -434,6 +440,7 @@ impl Default for Config {
             completion_enabled: true,
             completion_delay_ms: 0,
             diagnostics_virtual_text: true,
+            diagnostics_virtual_lines: false,
             diagnostics_update_in_insert: false,
             trim_trailing_whitespace: false,
             insert_final_newline: false,

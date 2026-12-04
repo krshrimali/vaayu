@@ -2625,6 +2625,8 @@ pub fn run_ex(ed: &mut Editor, raw: &str) {
                     _ => ed.set_message("minimapslider must be always or mouseover"),
                 }
             }
+            "diagnosticlines" | "dgl" => ed.config.diagnostics_virtual_lines = true,
+            "nodiagnosticlines" | "nodgl" => ed.config.diagnostics_virtual_lines = false,
             "mousehover" => ed.config.mouse_hover = true,
             "nomousehover" => {
                 ed.config.mouse_hover = false;

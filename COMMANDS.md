@@ -316,6 +316,7 @@ Default leader is `,`; replace it with your configured leader. Keys are literal 
 | `,rW` | `review.worktrees` | Git worktrees and what each was made for |
 | `,cq` | `quickfix.open` | Open quickfix |
 | `,ld` | `lsp.diagnostics` | Diagnostics list |
+| `,le` | `lsp.diagnostic_lines` | Toggle diagnostics as lines under the code |
 | `,lf` | `lsp.format` | Format buffer (or Visual selection) |
 | `,lh` | `lsp.document_highlight` | Highlight other occurrences of the symbol under the cursor |
 | `,ll` | `lsp.document_links` | Document links; Enter opens or copies one |
