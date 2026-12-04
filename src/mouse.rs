@@ -8,8 +8,10 @@
 //!
 //! In buffer text, as in desktop editors: a double click selects a word and
 //! a triple click the line (dragging afterwards extends word- or line-wise),
-//! Shift-click extends the selection, Alt-click adds or removes a cursor,
-//! and a press on the line numbers selects lines. Dragging a selection past
+//! Shift-click extends the selection, Ctrl+Alt-click adds or removes a
+//! cursor, and a press on the line numbers selects lines. Alt-click walks
+//! the jump list: the left button goes back (Ctrl-O), the right forward
+//! (Ctrl-I). Dragging a selection past
 //! the top or bottom of the pane scrolls it. A click on the fold column
 //! toggles the fold, on the tabline switches tabs (middle click closes),
 //! and on a breadcrumb opens its dropdown. The right button opens a context
@@ -68,6 +70,9 @@ pub fn handle(ed: &mut Editor, m: MouseEvent) {
         && pane_at(ed, &m) == Some(ed.active_window)
         && terminal_mouse(ed, &m)
     {
+        return;
+    }
+    if alt_jump(ed, &m) {
         return;
     }
     match m.kind {
@@ -405,6 +410,31 @@ fn down(ed: &mut Editor, m: MouseEvent) {
         3 => select_lines(ed, line),
         _ => ed.mouse_down_at = Some((line, col)),
     }
+}
+
+/// Alt-click (without Ctrl) walks the jump list from the editing modes:
+/// the left button goes back like Ctrl-O, the right forward like Ctrl-I.
+/// Returns whether it handled the event.
+fn alt_jump(ed: &mut Editor, m: &MouseEvent) -> bool {
+    if !m.modifiers.contains(KeyModifiers::ALT)
+        || m.modifiers.contains(KeyModifiers::CONTROL)
+        || !matches!(ed.mode, Mode::Normal | Mode::Insert | Mode::Visual(_))
+    {
+        return false;
+    }
+    let forward = match m.kind {
+        MouseEventKind::Down(MouseButton::Left) => false,
+        MouseEventKind::Down(MouseButton::Right) => true,
+        _ => return false,
+    };
+    leave_selection(ed);
+    if ed.multi.is_some() {
+        crate::multicursor::clear(ed);
+    }
+    ed.mouse_down_at = None;
+    ed.mouse_select = None;
+    ed.jump_history(forward);
+    true
 }
 
 fn editing_mode(ed: &Editor) -> bool {
@@ -1947,17 +1977,38 @@ mod tests {
     }
 
     #[test]
-    fn alt_click_adds_and_removes_cursors_and_a_click_collapses_them() {
+    fn ctrl_alt_click_adds_and_removes_cursors_and_a_click_collapses_them() {
+        let both = KeyModifiers::CONTROL | KeyModifiers::ALT;
         let mut e = editor("aaaa\nbbbb\ncccc\n");
         click(&mut e, GUTTER + 1, 0, KeyModifiers::NONE);
-        click(&mut e, GUTTER + 2, 1, KeyModifiers::ALT);
-        click(&mut e, GUTTER + 3, 2, KeyModifiers::ALT);
+        click(&mut e, GUTTER + 2, 1, both);
+        click(&mut e, GUTTER + 3, 2, both);
         assert_eq!(crate::multicursor::count(&e), 3);
         assert_eq!(e.cursor(), (2, 3), "the newest cursor is the primary");
-        click(&mut e, GUTTER + 2, 1, KeyModifiers::ALT);
+        click(&mut e, GUTTER + 2, 1, both);
         assert_eq!(crate::multicursor::count(&e), 2);
         click(&mut e, GUTTER, 0, KeyModifiers::NONE);
         assert_eq!(crate::multicursor::count(&e), 1);
+    }
+
+    #[test]
+    fn alt_left_click_jumps_back_and_alt_right_click_forward() {
+        let text: String = (0..50).map(|i| format!("line {i}\n")).collect();
+        let mut e = editor(&text);
+        e.screen_cols = 80;
+        e.terminal_rows = 24;
+        e.push_jump();
+        e.set_cursor(40, 0);
+        let alt = |button| MouseEvent {
+            modifiers: KeyModifiers::ALT,
+            ..ev(MouseEventKind::Down(button), GUTTER + 2, 3)
+        };
+        handle(&mut e, alt(MouseButton::Left));
+        assert_eq!(e.cursor(), (0, 0), "Alt+left click is Ctrl-O");
+        assert_eq!(crate::multicursor::count(&e), 1, "no cursor added");
+        handle(&mut e, alt(MouseButton::Right));
+        assert_eq!(e.cursor(), (40, 0), "Alt+right click is Ctrl-I");
+        assert!(e.context_menu.is_none(), "no menu opens");
     }
 
     #[test]

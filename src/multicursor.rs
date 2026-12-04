@@ -516,7 +516,7 @@ fn push_primary(ed: &mut Editor, idx: usize) {
     }
 }
 
-/// Alt-click: adds a cursor at `(line, col)` (it becomes the primary, as
+/// Ctrl+Alt-click: adds a cursor at `(line, col)` (it becomes the primary, as
 /// with `,mj`), or removes the secondary already there. Clicking the
 /// primary itself does nothing.
 pub fn toggle_at(ed: &mut Editor, line: usize, col: usize) {
