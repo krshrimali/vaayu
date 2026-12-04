@@ -626,8 +626,9 @@ Mouse                  Click positions cursor and focuses the clicked pane;
                        bottom scrolls; double-click selects a word and
                        triple-click a line (keep dragging to extend by words
                        or lines); Shift-click extends the selection;
-                       Alt-click adds or removes a cursor; Ctrl-click goes to
-                       definition. Click or drag the line numbers to select
+                       Ctrl+Alt-click adds or removes a cursor; Alt-click
+                       jumps back (Ctrl-O), Alt+right-click forward
+                       (Ctrl-I); Ctrl-click goes to definition. Click or drag the line numbers to select
                        lines; click the fold column to toggle a fold. Wheel
                        scrolls the view, including full/split Markdown
                        previews, without changing focus. Requires terminal
