@@ -1,5 +1,37 @@
 # Documentation change coverage
 
+## Diagnostic lines, mouse-hover opt-in, and Alt-click jumps — 2026-12-04
+
+A new `diagnostics_virtual_lines` option (default off, `,le` or `:set [no]diagnosticlines`) draws each line's diagnostics as virtual rows underneath it: the rightmost message leads, rails run under the rest, a shared column forks, long messages wrap, and severity colors them. The rows are part of the layout, so scrolling, the cursor, the minimap and clicks all see them, and clicking one jumps to its diagnostic. See [src/diaglines.rs](src/diaglines.rs) and [render](src/render.rs).
+
+Resting the pointer on a word always opened an LSP hover float; a new `mouse_hover` option (default off, `:set [no]mousehover`) gates it, so rest is no longer tracked and no hover request goes out unless it's turned on. Alt-click now walks the jump list instead (left click = `Ctrl-O`, right click = `Ctrl-I`) in Normal, Insert and Visual mode; adding or removing a multi-cursor moves to Ctrl+Alt-click to make room. See [src/mouse.rs](src/mouse.rs).
+
+## Hover docs get Vim motions, and README visuals — 2026-12-03
+
+Hover docs and the file-tree preview float behave like a small read-only buffer now: `hjkl` (by screen row), `w`/`b`/`e`, `0`/`^`/`$`, `gg`/`G`, counts, `H`/`M`/`L`, `Ctrl-d`/`u`/`f`/`b`/`e`/`y`, `v`/`V` selection and `y`/`yy`/`Y` yank to registers and the clipboard. Text word-wraps and the box sizes itself to the content (two columns of margin, a blank row above/below), showing its scroll position once it no longer fits. See [src/float.rs](src/float.rs).
+
+The README now opens with a hero screenshot and eight captioned GIFs (file finding and live grep, multi-cursor editing, language servers, reviewing an agent's worktree, Markdown/Mermaid preview, code tours, terminals, themes) and a browser-mode screenshot, each recorded from the real editor (`vaayu --web` in headless Chromium) by `docs/media/record/record.py`, so the visuals can be redone after a UI change.
+
+## Mouse selection in the floating terminal, Ctrl-A select-all, and Visual-mode scroll keys — 2026-12-03
+
+Dragging inside the floating terminal (`Ctrl-\`) selected the buffer behind it, since mouse handling only hit-tested split panes and the float draws over them. `float_terminal_mouse()` now runs first: a press focuses the float; press/drag/release and double/triple-click select and copy in its program area (or are forwarded, if the program asked for mouse reports); a drag begun inside keeps selecting past its edge; the wheel scrolls its history. See [src/mouse.rs](src/mouse.rs), [src/termselect.rs](src/termselect.rs) and [tests/pty_terminal_float.py](tests/pty_terminal_float.py).
+
+`Ctrl-A` now selects the whole buffer (linewise, like `,a`) from Normal, Visual and Insert mode — from Insert it first leaves Insert exactly as Esc does, so the typed text and the selection undo separately. The new `ctrl_a_select_all` option (default on, also `:set [no]ctrl_a_select_all`) restores Vim's own `Ctrl-A` (increment in Normal mode, repeat the last inserted text in Insert mode) when turned off; `Ctrl-X` still decrements either way. See [src/normal.rs](src/normal.rs), [src/insert.rs](src/insert.rs) and [src/config.rs](src/config.rs).
+
+Visual mode dropped or misread several Normal-mode keys: `Ctrl-D`/`U`/`F`/`B`, PageDown/PageUp and `Ctrl-E`/`Y` now scroll and extend the selection through the same `scroll_key()` Normal mode uses, instead of doing nothing (PageDown even fell through as text); `/` and `?` search and extend the selection, returning to the same Visual mode on Enter or Esc; `n`/`N`, `;`/`,`, marks (`m`/`'`/`` ` ``), the bracket/section/method motions (`[`/`]`) and the fold keys (`z`, with `zf`/`zF` folding the selected lines) all work now. See [src/normal.rs](src/normal.rs) and [src/visual.rs](src/visual.rs).
+
+## Review GitHub PRs and branches in their own worktree — 2026-12-02
+
+`:pr [N]` (default: the current branch's PR) and `:branch <name>` make sure a worktree exists for that PR's or branch's head — created under `code-reviews/` the first time, with `gh pr checkout` run only inside the new worktree — then switch into it and open the existing `:reviewstart` screen, so a PR or branch review never touches the main checkout. `:prs` lists pull requests with `gh pr list`'s own filter syntax (`author:`/`label:`/`assignee:`/`base:`/`search:`/`draft:`) plus a "Refine filters…" row; `:branch` tab-completes local and `origin/*` names. `:reviewcommits` adds a commits-since-base list (GitHub's Commits tab), and the minimap now highlights a review's diff against its base rather than only working-tree-vs-HEAD, so an already-committed PR still shows where the diff is. See [src/github.rs](src/github.rs), [src/worktrees.rs](src/worktrees.rs) and [src/review_toc.rs](src/review_toc.rs).
+
+The review screen's contents pane used to cut a worktree's description at three lines with an ellipsis; it now wraps all of it while the file-row list still fits, and `:worktrees`' own detail pane wraps long lines instead of clipping them. Split-vs-unified view now follows the last `,rb`/`:reviewsplit` choice for the rest of the session, with a `b` key added to the contents pane for the same toggle and its footer naming `b` and `,rt`. See [src/review_toc.rs](src/review_toc.rs).
+
+## Split and diff-view fixes — 2026-11-28
+
+`Ctrl-w l` onto a `:reviewsplit` or `:diffthis` pane jumped both panes to line 1: scroll syncing mirrored only the scroll offset, not the cursor, so the other pane's cursor stayed at 1:1 until focusing it scrolled back there. The other pane's cursor now follows too (cursorbind, as Vim's `:diffthis` sets), and the view re-syncs once it settles so a `Ctrl-w` right after a motion sees the new line. See [src/diff.rs](src/diff.rs).
+
+`<leader>q` with splits open kept every pane and swapped the closed buffer's pane onto another buffer, so `A | B` became `B | B` with one buffer left, and the next press quit the editor. With more than one editing pane it now closes the active split and drops its buffer if no other pane shows it; a split with unsaved changes stays open with a message. The last pane keeps the old behavior: close the buffer, quit on the last one. See [src/command.rs](src/command.rs).
+
 ## Flicker, Python, comments and more Vim parity — 2026-11-26
 
 **Flicker.** Every frame is now one synchronized update (DEC mode 2026) with the cursor hidden while drawing, so terminals that support it (kitty, WezTerm, foot, Alacritty, Ghostty, iTerm2, Windows Terminal, tmux 3.4+) show it all at once. Before, a changed row was erased and then redrawn, and the terminal could paint in between. That showed most on long lines with diagnostics, such as pycodestyle's E501 "line too long": their wrapped rows, wavy underline and the inline message on the cursor line were redrawn as the cursor passed. The word highlight under the cursor (`illuminate`) is also dropped in the same frame as the move, rather than one frame later, so the line you leave no longer flashes.

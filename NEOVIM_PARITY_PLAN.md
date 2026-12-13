@@ -1,6 +1,6 @@
 # Neovim workflow parity plan
 
-Current source baseline: `4f1b81d`, reconciled 2026-10-08. The implementation is documented in [ARCHITECTURE.md](ARCHITECTURE.md); [CHANGELOG.md](CHANGELOG.md) accounts for all 20 post-refresh commits. Dated progress entries retain their original evidence and are not the current command/validation reference.
+Current source baseline: `65bfa3b`, reconciled 2026-12-12. The implementation is documented in [ARCHITECTURE.md](ARCHITECTURE.md); [CHANGELOG.md](CHANGELOG.md) covers every commit from 2026-11-01 onward, including the 2026-11-28 through 2026-12-04 commits this reconciliation added, with a known 2026-10-08 to 2026-10-13 gap flagged in the 2026-12-12 progress entry below rather than silently left. Dated progress entries retain their original evidence and are not the current command/validation reference.
 
 ## Goal
 
@@ -55,15 +55,21 @@ Also shipped: embedded split/floating terminals, tabs and tab sessions,
 progress stacks, palette themes/transparency/live theme selection, filesystem
 watching, reviewed project replacement, complete runner scopes/gutter marks,
 read-first GitHub views, multiple cursors, personal tasks, configurable AI
-CLIs, editable/resizable tour explanations, and local Mermaid Unicode/PNG
-previews. Remaining work is depth, broader sources/actions, richer Git/GitHub
-and provider workflows, general images, and UI polish. See the current matrix
-and individual limitations rather than treating the historical log as a
-blanket completion claim.
+CLIs, editable/resizable tour explanations, local Mermaid Unicode/PNG
+previews, a browser-mode frontend (`vaayu --web`), a persistent cross-session
+message log, mouse control everywhere (right-click menus, clickable
+breadcrumbs/tabline, drag selection, floating-terminal and statusline/
+message-line selection), a named GitHub-integrated review-session workflow
+with PR/branch review in dedicated worktrees (`:pr`/`:prs`/`:branch`), and
+diagnostic virtual lines. Remaining work is depth, broader sources/actions,
+richer Git/GitHub and provider workflows, general images, and UI polish. See
+the current matrix and individual limitations rather than treating the
+historical log as a blanket completion claim.
 
 ## Plugin-to-capability matrix
 
-Statuses were reconciled against source `4f1b81d` on 2026-10-08.
+Statuses were reconciled against source `65bfa3b` on 2026-12-12 (prior
+reconciliation: `4f1b81d` on 2026-10-08).
 "Partial" rows distinguish shipped scope from remaining requirements; the
 [scheduled backlog](FEATURE_BACKLOG.md) and [change ledger](CHANGELOG.md)
 provide delivery evidence. DAP is excluded by the current roadmap.
@@ -94,16 +100,16 @@ provide delivery evidence. DAP is excluded by the current roadmap.
 | Trouble | Partial | Hierarchical diagnostics, symbols, location and quickfix views |
 | outline.nvim / symbol browser | Done | Persistent `,lo`/`,lO` sidebar starts at 30% width; hierarchy collapse/filter, follow/jump/hover, paging/endpoints, Ctrl-Q export and selected-row cursor. `:outline` remains a transient list. |
 | nvim-bqf | Partial | Quickfix preview, filters, selection, history and split-open actions |
-| Sidekick | Partial | Persistent named agent terminals, detach/reattach/interrupt, structured context and JSON review jobs; configured `ai_agent`/argv commands for prompts and tours. Remaining: a unified review-session model, richer provider controls and previewed payloads. |
+| Sidekick | Partial | Persistent named agent terminals (several of the same agent via `:ainew`, clickable/copyable output, cross-tab focus), detach/reattach/interrupt, structured context and JSON review jobs; configured `ai_agent`/argv commands for prompts and tours; a named, GitHub-integrated review-session model (`:reviews`, live text-anchored comments, agent v2 packets, `:reviewpublish`/`:reviewimport`, PR/branch review in a dedicated worktree via `:pr`/`:prs`/`:branch`). Remaining: richer provider controls and previewed payloads. |
 | promptbank.nvim | Partial | `,ca`/`:ai` built-in templates including Start send to `ai_agent` (Claude/Codex/custom argv), with startup-deferred paste and clipboard fallback. Remaining: locally stored/versioned user templates, typed placeholders, payload preview/edit. |
 | codetours.nvim | Partial | CodeTour JSON playback/generation; configured AI explanation, editable bottom split with preserved focus/resize, `K`, restart/resume, step/all clipboard exports. Remaining: recording/add-stop/file-backed editing and stale-anchor repair. |
 | neominimap / mini.map | Done | `:set minimap` draws a per-pane Braille strip with syntax colours, viewport slider, Git, diagnostic, search and cursor marks, section labels, and mouse click/drag/wheel navigation |
 | todo-comments | Partial | `todo_highlight` colors TODO/NOTE/FIXME/BUG/XXX/HACK/WARNING inside tree-sitter comments (large-file aware); `:todo` greps the project into a results list. Remaining: PERF/TEST keywords, gutter signs, one shared keyword set for highlight and search |
 | vim-illuminate | Partial | `illuminate` (default on) requests LSP document highlights after `updatetime_ms` of rest, only in Normal/Visual, clearing on move; `,lh` on demand. Remaining: large-file cutoff |
-| gh.nvim / Octo / Guh | Partial | [Read-first gh workspace](src/github.rs): PR list/overview/checkout/diff/review comments, CI checks/Actions logs, issues/comments, shared Results and quickfix. Remaining: write/review/merge actions, notification/search depth, resolved-thread GraphQL state and pagination. |
+| gh.nvim / Octo / Guh | Partial | [Read-first gh workspace](src/github.rs): PR list/overview/checkout/diff/review comments, CI checks/Actions logs, issues/comments, shared Results and quickfix; `:pr`/`:prs`/`:branch` review a PR or branch in its own dedicated worktree (never touching the main checkout), with `:reviewcommits` and minimap diff-vs-base highlighting, and `:reviewpublish` submits the review as a pending GitHub PR review. Remaining: approve/merge actions, notification/search depth, resolved-thread GraphQL state and pagination. |
 | mini.animate | Missing | Optional cursor and resize animation, disabled in benchmarks |
 | mini.align | Partial | Operator/Visual delimiter alignment with preview and undo grouping |
-| goto-preview | Done | Floating peek windows (`gpd`/`gpt`/`gpi`/`gpr`, `,pd`/`,pt`/`,pi`/`,pr`, `gP` closes) built on a reusable float primitive (`src/float.rs`): source preview, references as a list + preview, Enter/split open with jump-list integration; the plain location lists (`gd`, `,lR`) remain |
+| goto-preview | Done | Floating peek windows (`gpd`/`gpt`/`gpi`/`gpr`, `,pd`/`,pt`/`,pi`/`,pr`, `gP` closes) built on a reusable float primitive (`src/float.rs`): source preview, references as a list + preview, Enter/split open with jump-list integration; the plain location lists (`gd`, `,lR`) remain. The shared float primitive (also used by hover docs) is now Vim-motion navigable (`hjkl`/`w`/`b`/`e`/`gg`/`G`/counts/`H`/`M`/`L`/scroll keys), supports `v`/`V` selection and `y`/`yy`/`Y` yank, word-wraps and sizes itself to content. |
 | nvim-utils | Partial | `:make`/`:task`/`:taskwatch`; `:testnearest`/`:testfile`/`:testsuite`/`:testlast` with Cargo/pytest/Go/Jest/Vitest/npm detection, streamed output, quickfix failures, pass/fail gutter and stop/output/clear. Remaining: custom runner configuration, more runner formats and custom utilities. |
 | zen-mode | Partial | `:zen` hides gutter, status line, winbar, sticky scroll and fold markers, reversibly (`,z` only toggles line numbers). Remaining: centered layout with configurable width |
 | refactoring.nvim | Partial | LSP code actions with resolve (extract/inline where the server offers them) and previewed rename (`refactor_preview`, `:renameapply`). Remaining: tree-sitter extract/inline fallback with preview |
@@ -244,7 +250,17 @@ Implement the features that affect ordinary editing before specialized tools.
 8. Mouse positioning, selection, pane focus, resize and configured LSP mouse
    actions where the terminal reports mouse events.
    [Partial: positioning, drag-selection, pane focus, scroll and Ctrl-click
-   go-to-definition done; split-border drag-resize not done]
+   go-to-definition done; since then, also done: word/line double/triple-
+   click select with drag-extend, Shift-click extend, Alt-click/Ctrl+Alt-
+   click multi-cursor toggle, a right-click context menu (`src/menu.rs`)
+   mirroring the usual text/file-tree/tabline/terminal actions, line-number
+   and fold-column clicks, drag autoscroll, clickable breadcrumbs and
+   tabline (middle-click closes a tab), statusline/message-line selection
+   and copy, floating-terminal mouse select/copy, file-tree drag-and-drop,
+   middle-click paste of the primary selection, opt-in hover-on-rest
+   (`mouse_hover`, default off) and Alt-click walking the jump list
+   (`Ctrl-O`/`Ctrl-I`) -- see progress log. Split-border drag-resize still
+   not done]
 9. Optional spelling dictionaries, misspelling decoration, suggestions and
    project/user dictionary updates.
    [Partial: dictionaries, suggestions and user-dictionary updates done;
@@ -404,7 +420,13 @@ Exit criteria:
    policy (`diagnostics_update_in_insert`, default `false` matching
    Neovim -- the visible set freezes during Insert mode, still
    recording everything that arrives, and catches up the moment Insert
-   mode ends) -- see progress log]
+   mode ends) -- see progress log. Also done since: diagnostics can
+   render as virtual lines under each line instead of (or alongside) the
+   per-line popup (`diagnostics_virtual_lines`, default off, `,le`/`:set
+   [no]diagnosticlines`) -- rightmost message first, rails under the
+   rest, a fork at a shared column, wrapped long messages, severity-
+   colored, and part of layout so scrolling/cursor/minimap/click-to-jump
+   all see it (`src/diaglines.rs`)]
 5. Add LSP progress tokens to the job/progress UI.
    [Done: `$/progress` notifications (previously silently dropped --
    the protocol layer only ever acknowledged `window/workDoneProgress/
@@ -582,8 +604,23 @@ Exit criteria:
 
 1. Shell terminals in centered overlay, vertical split, horizontal split and
    dedicated tab; toggle/hide/reattach with scrollback.
+   [Partial: split/floating/tab terminals and toggle/hide/reattach were
+   already shipped at the prior baseline; since then, every terminal pane
+   kind (shell, `:ai`/agent sidebar, `:claude`/`:codex`/`:agent`) gained
+   scrollback navigation (wheel, Normal-mode `j`/`k`/`Ctrl-u/d/b/f`/`gg`/
+   `G`, Shift-PageUp/Down, typing snaps back) and a `:termcapture`/`/`/`?`/
+   `v`/`V`/`y` whole-output buffer -- see progress log]
 2. Terminal-mode escape, pane navigation, shell vi-mode initialization and
    resize handling.
+   [Partial: Escape and pane navigation already worked; since the prior
+   baseline, added per-pane statuslines (mode/name/exit status/scroll
+   position), modifier-preserving key forwarding (Alt, Shift/Alt+Enter,
+   Ctrl+arrows, F-keys, `Ctrl-\` sends the next key literally so Esc/
+   Ctrl-W reach an agent) and mouse-report passthrough to a program that
+   asks for it; the floating terminal additionally gets its own mouse
+   press/drag/release select-and-copy and double/triple-click word/line
+   copy (`src/mouse.rs`'s `float_terminal_mouse`). Shell vi-mode
+   initialization and resize handling were not reverified in this pass]
 3. Test/task runner with project and filetype command templates, nearest-symbol
    context, streamed output, diagnostics parsing and quickfix conversion.
 4. Go task presets from the current filetype config; generic build/test/lint
@@ -621,7 +658,12 @@ Exit criteria:
    detach-without-kill exists at all -- a reattached session only gets
    a window pointer in the tab it's reattached into, so switching tabs
    naturally hides it (without killing it) the same as detaching would
-   -- see progress log]
+   -- see progress log. Also done since: several sessions of the same
+   agent run side by side (`:ainew`, stacked in the agents' column),
+   agent/terminal output is clickable (file references, diff rows, URLs
+   -- `src/termlinks.rs`) and copyable by mouse drag/double/triple-click,
+   and `:ai`/`:aistart`/Focus/`:agents` reuse a session already open in
+   another tab instead of opening a second pane onto it]
 2. Send current file, selection, clipboard, symbol body, symbol signature,
    diagnostics and line ranges through a structured context builder.
    [Done: `,cx` opens a picker over six kinds (file, Visual selection,
@@ -637,6 +679,22 @@ Exit criteria:
    path this slice didn't build -- see progress log]
 3. Merge private comments into review sessions: pending count, jump-to-comment,
    session selection, explicit submit and retained responses.
+   [Done: reviews are named and any number can coexist under
+   `.vaayu/reviews/` (`:reviews`, `:reviewnew`/`:reviewbase`/
+   `:reviewfiles`), journalled and merged under a lock so several editors
+   share one live review; comments anchor on their text plus surrounding
+   context and move with edits/undo instead of jumping to an identical
+   line elsewhere; margin marks, end-of-line text, statusline counts and
+   minimap marks surface the pending count; `]r`/`[r` jump between
+   comments; agent runs get a v2 packet, with JSON Lines replies attached
+   to comments (suggesting, never forcing, resolution) for retained
+   responses; `:reviewpublish` is the explicit submit (a pending GitHub PR
+   review, out-of-diff comments in the summary) and `:reviewimport` turns
+   PR threads into a local review. A separate worktree review screen
+   (`:worktrees`, `:reviewstart`, `:reviewcopy`, `:reviewsplit`,
+   `:reviewcommits`) reuses the same comment store to review a
+   Claude-written worktree's diff, or a GitHub PR/branch checked out into
+   its own worktree via `:pr`/`:prs`/`:branch` -- see progress log]
 4. Add a prompt bank stored locally with named templates, typed placeholders,
    preview, edit, version migration and send-to-session.
 5. Add `.tours/` code tours with record/add-stop/finish/cancel, playback,
@@ -667,6 +725,15 @@ covering the useful union of gh.nvim, Octo and Guh.
    write-to-submit buffers.
 3. PR file tree, commits, side-by-side/unified diffs, review threads, viewed
    state, suggestion comments, resolve/reply/delete and review submission.
+   [Partial: a PR or branch now reviews in its own dedicated worktree
+   (`:pr`/`:prs`/`:branch`, never touching the main checkout) through the
+   same review screen as a local worktree diff: file list, `:reviewcommits`
+   for the commits tab, a scroll-bound base-content split (`:reviewsplit`)
+   for diffing, threads/resolve/reply/delete and viewed-file progress from
+   the Phase 6.3 review store, and `:reviewpublish` for review submission.
+   Remaining: the main view is still unified text rather than a true
+   side-by-side layout, GitHub's own resolved-thread GraphQL state isn't
+   read back, and there is no approve/merge action -- see progress log]
 4. CI check matrix, job status and searchable logs.
 5. Open current GitHub object in browser and accept URL, owner/repo, branch,
    commit, issue and PR targets.
@@ -816,6 +883,66 @@ This slice unlocks most later plugins without committing Vaayu to several
 incompatible one-off interfaces.
 
 ## Implementation progress
+
+### 2026-12-12 — second source and documentation reconciliation
+
+Baseline moves from `4f1b81d` (2026-10-08) to `65bfa3b`, 68 commits later.
+[CHANGELOG.md](CHANGELOG.md) now also covers the 12 commits from
+2026-11-28 through 2026-12-04 that this pass added to it: split/diff-view
+fixes (`Ctrl-w` cursor sync into a diff/review split, `<leader>q` closing
+one split at a time), GitHub PR/branch review in a dedicated worktree
+(`:pr`/`:prs`/`:branch`, `:reviewcommits`), review-screen polish (wrapped
+description, remembered split view), floating-terminal mouse selection,
+`Ctrl-A` select-all, Visual-mode scroll/search/mark/fold keys, hover docs
+with Vim motions, diagnostic virtual lines (`,le`), an opt-in
+`mouse_hover`, and Alt-click walking the jump list. Its own commits from
+2026-11-01 onward were otherwise already current.
+
+**Not fixed here:** a pre-existing gap from 2026-10-08 through 2026-10-13
+(around 20 commits -- early tour work, Markdown-preview images, several
+Vim-parity and mouse-scroll-bounce fixes, a GitHub checkout-race fix) still
+has no freeform CHANGELOG.md entry of its own. Flagging it rather than
+leaving it unstated, since correcting this file's own "all 20 post-refresh
+commits" claim is the point of this pass, and that claim was already wrong
+before today: CHANGELOG.md's structured commit table explicitly stops at
+`4f1b81d` and defers everything after it to FEATURE_BACKLOG.md, ROADMAP.md
+and this file, none of which had actually picked up that particular gap.
+
+Matrix and phase annotations touched in this pass, each because a commit
+since `4f1b81d` shipped against that exact item -- phases/rows with no such
+commit were left as the prior reconciliation found them, not re-audited
+from scratch:
+
+- **Sidekick** and **gh.nvim / Octo / Guh** matrix rows: added the named,
+  GitHub-integrated review-session model and `:pr`/`:prs`/`:branch`
+  PR/branch-in-worktree review; narrowed "Remaining" accordingly.
+- **goto-preview** matrix row: the shared float primitive (hover docs and
+  peek windows) is now Vim-motion navigable, with visual selection and
+  yank.
+- **Phase 1 item 8** (mouse): closed word/line click-select, Shift-click
+  extend, the right-click context menu, drag autoscroll, clickable
+  breadcrumbs/tabline, statusline/message-line selection, floating-terminal
+  mouse selection, file-tree drag-and-drop, opt-in hover-on-rest and
+  Alt-click jump-list walking. Split-border drag-resize remains the one
+  open item.
+- **Phase 3 item 4** (diagnostics): added `diagnostics_virtual_lines`.
+- **Phase 5 items 1-2** (terminal): added scrollback navigation and
+  whole-output capture across every terminal pane kind, modifier-preserving
+  key forwarding, and the floating terminal's own mouse selection; shell
+  vi-mode initialization and resize handling were not reverified in this
+  pass, so they stay unannotated rather than guessed at.
+- **Phase 6 item 1** (agent sessions): added multi-session (`:ainew`),
+  clickable/copyable agent output, and cross-tab session focus.
+- **Phase 6 item 3** (review sessions): now `[Done]` -- named reviews,
+  live text-anchored comments, v2 agent packets with retained JSON Lines
+  replies, `:reviewpublish`/`:reviewimport`, and the worktree review screen
+  all landed since the prior baseline.
+- **Phase 7 item 3** (GitHub PR review): now `[Partial]` with specifics,
+  reusing the Phase 6.3 review store for a PR or branch's own worktree.
+
+Phases 2, 4, 8 and 9, and every matrix row not named above, were not
+re-reconciled in this pass: this review found no commit since `4f1b81d`
+touching their scope, so their existing annotations stand unchanged.
 
 ### 2026-10-08 — source and documentation reconciliation
 
