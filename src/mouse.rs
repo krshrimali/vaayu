@@ -362,6 +362,16 @@ fn down(ed: &mut Editor, m: MouseEvent) {
         }
         return;
     }
+    // The quickfix window: a click on an entry opens it in the editing pane.
+    if let Some(p) = pane_at(ed, &m).filter(|&p| ed.windows.get(p).is_some_and(|w| w.quickfix)) {
+        if matches!(ed.mode, Mode::Normal | Mode::Insert | Mode::Visual(_)) {
+            leave_selection(ed);
+            let r = ed.pane_rects(cols, rows)[p];
+            ed.mouse_down_at = None;
+            ed.quickfix_click(p, (m.row as usize).saturating_sub(r.y));
+        }
+        return;
+    }
     // The line numbers select whole lines; the fold column toggles folds.
     if let Some((pane, line, part)) =
         crate::render::gutter_at(ed, cols, rows, m.column as usize, m.row as usize)
@@ -684,7 +694,7 @@ fn right_down(ed: &mut Editor, m: MouseEvent) {
         return show(ed, menu::tree_items);
     }
     if w.as_ref()
-        .is_some_and(|w| w.outline || w.review_toc || w.preview)
+        .is_some_and(|w| w.outline || w.review_toc || w.quickfix || w.preview)
     {
         return;
     }
@@ -1158,7 +1168,12 @@ fn sideways(ed: &mut Editor, m: &MouseEvent, delta: isize) {
     }
     let on_active = ed.windows.is_empty() || pane_at(ed, m) == Some(ed.active_window);
     let text_pane = ed.windows.get(ed.active_window).is_none_or(|w| {
-        w.terminal.is_none() && !w.file_tree && !w.outline && !w.review_toc && !w.preview
+        w.terminal.is_none()
+            && !w.file_tree
+            && !w.outline
+            && !w.review_toc
+            && !w.quickfix
+            && !w.preview
     });
     if on_active && text_pane {
         crate::normal::hscroll(ed, delta);
@@ -1210,6 +1225,10 @@ fn wheel(ed: &mut Editor, m: &MouseEvent, delta: isize) {
             if let (Some(h), Some(o)) = (pane_height(ed, p), ed.outline.as_mut()) {
                 o.scroll(delta, h);
             }
+            return;
+        }
+        if w.quickfix {
+            ed.quickfix_scroll(delta);
             return;
         }
         if w.review_toc {
@@ -1454,7 +1473,7 @@ fn terminal_mouse(ed: &mut Editor, m: &MouseEvent) -> bool {
 /// renders its `top`/`preview_scroll` verbatim and stays put.
 fn scroll_pane(ed: &mut Editor, p: usize, delta: isize) {
     let w = ed.windows[p].clone();
-    if w.terminal.is_some() || w.file_tree || w.outline || w.review_toc {
+    if w.terminal.is_some() || w.file_tree || w.outline || w.review_toc || w.quickfix {
         return;
     }
     if w.preview {

@@ -944,6 +944,23 @@ pub fn prepare_view(ed: &mut Editor, cols: usize, rows: usize) {
     if let (Some(h), Some(o)) = (outline_h, ed.outline.as_mut()) {
         o.ensure_visible(h);
     }
+    ed.sync_quickfix_window();
+    let qf_h = ed
+        .windows
+        .iter()
+        .zip(&rects)
+        .find_map(|(w, r)| w.quickfix.then_some(r.height));
+    if let Some(h) = qf_h {
+        let (cursor, len) = ed
+            .quickfix
+            .as_ref()
+            .map_or((0, 0), |r| (r.cursor, r.entries.len()));
+        ed.qf_pane.ensure_visible(
+            cursor,
+            len,
+            h.saturating_sub(crate::quickfix_pane::HEADER_ROWS),
+        );
+    }
     let toc_rect = ed
         .windows
         .iter()
@@ -1991,6 +2008,14 @@ pub fn draw<W: Write>(
                         if active {
                             cursor = c;
                         }
+                    }
+                }
+                continue;
+            }
+            if w.quickfix {
+                if let Some(c) = draw_quickfix_pane(&mut frame, ed, rect, active)? {
+                    if active {
+                        cursor = c;
                     }
                 }
                 continue;
@@ -5882,6 +5907,85 @@ fn draw_outline_pane(
     Ok(cursor)
 }
 
+/// Renders the quickfix window (`crate::quickfix_pane`): a header with the
+/// list's title and position, then one row per entry as Vim shows them
+/// (`path|line col N| text`). The current entry is reversed while the pane
+/// has focus and tinted otherwise, so `:cnext` from the code shows where
+/// it is.
+fn draw_quickfix_pane(
+    frame: &mut [Vec<u8>],
+    ed: &Editor,
+    rect: Rect,
+    active: bool,
+) -> io::Result<Option<(usize, usize)>> {
+    use crate::quickfix_pane::{row_parts, HEADER_ROWS};
+    let list = ed.quickfix.as_ref();
+    let entries = list.map_or(&[][..], |r| r.entries.as_slice());
+    let current = list.map_or(0, |r| r.cursor);
+    let header = match list {
+        Some(r) if !entries.is_empty() => format!(
+            " Quickfix · {} · {}/{}",
+            r.title,
+            current + 1,
+            entries.len()
+        ),
+        _ => " Quickfix · empty — :vimgrep, :make or Ctrl-Q fill it".to_string(),
+    };
+    plain_row(
+        frame,
+        rect.y,
+        rect.x,
+        rect.width,
+        &header,
+        if active {
+            ed.theme.statusline_active_bg
+        } else {
+            ed.theme.statusline_inactive_bg
+        },
+    )?;
+    let mut cursor = None;
+    for y in HEADER_ROWS..rect.height {
+        let Some(row) = frame.get_mut(rect.y + y) else {
+            continue;
+        };
+        let idx = ed.qf_pane.top + y - HEADER_ROWS;
+        queue!(row, MoveTo(rect.x as u16, (rect.y + y) as u16))?;
+        let Some(entry) = entries.get(idx) else {
+            queue!(row, Print(" ".repeat(rect.width)))?;
+            continue;
+        };
+        let (location, text) = row_parts(entry, &ed.project_root);
+        let location = clip(&location, rect.width);
+        let used = UnicodeWidthStr::width(location.as_str());
+        let rest = pad(&format!(" {text}"), rect.width.saturating_sub(used));
+        if idx == current {
+            if active {
+                cursor = Some((rect.x, rect.y + y));
+            }
+            let bg = fixed_bg(ed.theme.selection_bg);
+            queue!(
+                row,
+                SetBackgroundColor(bg),
+                SetForegroundColor(ed.theme.accent),
+                Print(&location),
+                SetForegroundColor(ed.theme.fg),
+                Print(&rest),
+                ResetColor
+            )?;
+        } else {
+            queue!(
+                row,
+                SetForegroundColor(ed.theme.accent),
+                Print(&location),
+                SetForegroundColor(ed.theme.fg),
+                Print(&rest),
+                ResetColor
+            )?;
+        }
+    }
+    Ok(cursor)
+}
+
 /// Renders the review screen's table of contents (`crate::review_toc`): a
 /// header with the review and its totals, one row per changed file, and a
 /// key hint. The cursor row is reversed while the pane has focus, tinted
@@ -6470,7 +6574,7 @@ pub fn gutter_at(
     } else {
         ed.windows[pane].clone()
     };
-    if w.preview || w.terminal.is_some() || w.file_tree || w.outline || w.review_toc {
+    if w.preview || w.terminal.is_some() || w.file_tree || w.outline || w.review_toc || w.quickfix {
         return None;
     }
     let b = ed.buffers.iter().find(|b| b.id == w.buffer)?;

@@ -1231,7 +1231,20 @@ impl Editor {
         }
         self.quickfix_history.push(r.clone());
         self.quickfix_history_pos = self.quickfix_history.len() - 1;
-        self.show_results(r);
+        self.show_quickfix(r);
+    }
+    /// Shows a new current quickfix list: in the quickfix window when it is
+    /// open (leaving any full-screen list), else full-screen.
+    fn show_quickfix(&mut self, r: Results) {
+        match self.quickfix_window() {
+            Some(idx) => {
+                self.results = None;
+                self.enter_normal();
+                self.qf_pane.top = 0;
+                self.focus_window(idx);
+            }
+            None => self.show_results(r),
+        }
     }
     /// `:colder`: switches to the previous (older) quickfix list.
     pub fn quickfix_older(&mut self) {
@@ -1242,7 +1255,7 @@ impl Editor {
         self.quickfix_history_pos -= 1;
         let r = self.quickfix_history[self.quickfix_history_pos].clone();
         self.quickfix = Some(r.clone());
-        self.show_results(r);
+        self.show_quickfix(r);
     }
     /// `:cnewer`: switches to the next (newer) quickfix list.
     pub fn quickfix_newer(&mut self) {
@@ -1255,8 +1268,10 @@ impl Editor {
         self.quickfix_history_pos += 1;
         let r = self.quickfix_history[self.quickfix_history_pos].clone();
         self.quickfix = Some(r.clone());
-        self.show_results(r);
+        self.show_quickfix(r);
     }
+    /// The quickfix list full-screen, with filter, preview and multi-select
+    /// (`F` in the quickfix window; `:copen` opens the window).
     pub fn open_quickfix(&mut self) {
         if let Some(r) = self.quickfix.clone() {
             self.show_results(r);
@@ -1310,6 +1325,8 @@ impl Editor {
         };
         let idx = idx.min(r.entries.len() - 1);
         r.cursor = idx;
+        // From the quickfix window, the entry opens in the editing pane.
+        self.leave_quickfix_window();
         self.results = Some(r.clone());
         if loc {
             self.set_loclist(r.clone());

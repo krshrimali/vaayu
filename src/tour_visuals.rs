@@ -529,6 +529,7 @@ impl Editor {
                                 && !w.file_tree
                                 && !w.outline
                                 && !w.review_toc
+                                && !w.quickfix
                         })
                         .map(|_| focus.source_window)
                 })

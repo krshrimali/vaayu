@@ -1,5 +1,11 @@
 # Documentation change coverage
 
+## Quickfix window — 2026-12-14
+
+`:copen` now opens the quickfix list in a split window docked at an edge of the screen, as in Vim, instead of the full-screen list. It opens at the bottom, ten rows tall, and takes focus. `:copen N` sets the height, `:vert copen [N]` puts it on the right, and `:topleft`/`:botright` (or `:aboveleft`/`:belowright`) pick the side. While it is focused, `Ctrl-W H`/`J`/`K`/`L` move it to an edge and keep its size, and a bare `:copen` reopens it where it was. `,cq` toggles it, and `:cclose` (or `q`) closes it and returns focus. `:cwindow` opens it only when the list has entries and closes it otherwise.
+
+Rows read as in Vim (`src/a.rs|12 col 5| message`) under a header with the list's title and position. `j`/`k`, `gg`/`G` and `Ctrl-D`/`U`/`F`/`B` move. Enter or `o` opens an entry in the editing pane last used. `p` opens it but stays in the list. `Ctrl-V`/`Ctrl-X` open it in a new split. `<`/`>` switch to an older or newer list, and `F` shows the old full-screen list with its filter, preview and multi-select. The window draws the current quickfix list, so `:cnext`, `:cc`, `:vimgrep`, `:make` and `:colder` show up in it at once. `:cc` typed in the window opens the entry in the code pane, not in the list's own pane. Ctrl-Q, `:colder` and `:cnewer` update the open window instead of going full-screen. A click opens an entry, and the wheel scrolls. See [src/quickfix_pane.rs](src/quickfix_pane.rs), [render](src/render.rs) and [the regression tests](src/regression.rs).
+
 ## Diagnostic lines, mouse-hover opt-in, and Alt-click jumps — 2026-12-04
 
 A new `diagnostics_virtual_lines` option (default off, `,le` or `:set [no]diagnosticlines`) draws each line's diagnostics as virtual rows underneath it: the rightmost message leads, rails run under the rest, a shared column forks, long messages wrap, and severity colors them. The rows are part of the layout, so scrolling, the cursor, the minimap and clicks all see them, and clicking one jumps to its diagnostic. See [src/diaglines.rs](src/diaglines.rs) and [render](src/render.rs).
