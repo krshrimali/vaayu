@@ -1037,6 +1037,7 @@ pub(crate) fn is_edit_window(w: &Window) -> bool {
         && !w.outline
         && !w.review_toc
         && !w.review_split
+        && !w.quickfix
         && w.terminal.is_none()
         && !w.preview
 }

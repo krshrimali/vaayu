@@ -370,6 +370,7 @@ impl Editor {
                 && !w.file_tree
                 && !w.outline
                 && !w.review_toc
+                && !w.quickfix
         })
     }
 
@@ -427,6 +428,7 @@ impl Editor {
                     && !w.file_tree
                     && !w.outline
                     && !w.review_toc
+                    && !w.quickfix
             })
             .map(|_| focus.source_window)
             .or_else(|| self.tour_buffer_pane(focus.source_buffer, false));

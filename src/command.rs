@@ -1075,7 +1075,7 @@ pub const EX_COMMANDS: &[(&str, &str)] = &[
         "commentsreload",
         "Reload comments changed by other sessions",
     ),
-    ("copen", "Reopen the quickfix list"),
+    ("copen", "Open the quickfix window (:vert copen for a side split)"),
     ("make", "Run a build/test command; output → quickfix"),
     (
         "test",
@@ -1251,7 +1251,7 @@ pub const EX_COMMANDS: &[(&str, &str)] = &[
         "lgrep",
         "Grep the project into the location list (:lgrep <pattern>)",
     ),
-    ("cclose", "Close the quickfix list"),
+    ("cclose", "Close the quickfix window"),
     ("cnext", "Next quickfix location"),
     ("cprev", "Previous quickfix location"),
     ("colder", "Switch to the previous quickfix list"),
@@ -1783,8 +1783,8 @@ pub fn run_ex(ed: &mut Editor, raw: &str) {
         "commentmove" => ed.move_comment_here(),
         "commentresolve" => ed.resolve_at_cursor(),
         "commentswrite" | "commentsreload" => ed.review_sync(),
-        "copen" => ed.open_quickfix(),
-        "cclose" => ed.enter_normal(),
+        "copen" | "cope" => ed.copen(rest),
+        "cclose" | "ccl" => ed.cclose(),
         "cnext" | "cn" => ed.quickfix_step(true),
         "cprev" | "cp" => ed.quickfix_step(false),
         "colder" | "col" => ed.quickfix_older(),
@@ -3268,14 +3268,10 @@ pub fn run_ex(ed: &mut Editor, raw: &str) {
                 },
             }
         }
-        "cw" | "cwindow" | "lw" | "lwindow" => {
-            let loc = name.starts_with('l');
-            if ed.list(loc).is_some_and(|r| !r.entries.is_empty()) {
-                if loc {
-                    ed.open_loclist();
-                } else {
-                    ed.open_quickfix();
-                }
+        "cw" | "cwindow" => ed.cwindow(rest),
+        "lw" | "lwindow" => {
+            if ed.list(true).is_some_and(|r| !r.entries.is_empty()) {
+                ed.open_loclist();
             }
         }
         "cdo" | "cfdo" | "ldo" | "lfdo" => {
@@ -3378,7 +3374,21 @@ pub fn run_ex(ed: &mut Editor, raw: &str) {
                 }
             } else {
                 let saved = ed.last_search.clone();
+                // `:topleft`/`:botright` and kin pick the side the quickfix
+                // window docks at.
+                let edge = match name {
+                    "to" | "topleft" | "abo" | "aboveleft" | "lefta" | "leftabove" => Some(true),
+                    "bo" | "botright" | "bel" | "belowright" | "rightb" | "rightbelow" => {
+                        Some(false)
+                    }
+                    _ => None,
+                };
+                let saved_edge = ed.split_edge;
+                if edge.is_some() {
+                    ed.split_edge = edge;
+                }
                 run_ex(ed, inner);
+                ed.split_edge = saved_edge;
                 if name.starts_with("keepp") {
                     ed.last_search = saved;
                 }
@@ -4064,8 +4074,11 @@ pub fn close_current_buffer_keep_window(ed: &mut Editor) {
 fn close_pane_and_its_buffer(ed: &mut Editor) {
     let active = ed.active_window;
     let pane = &ed.windows[active];
-    let is_editing_pane =
-        pane.terminal.is_none() && !pane.file_tree && !pane.outline && !pane.review_toc;
+    let is_editing_pane = pane.terminal.is_none()
+        && !pane.file_tree
+        && !pane.outline
+        && !pane.review_toc
+        && !pane.quickfix;
     // The active pane's record can lag behind `:e`/`:b` in it; `cur` is live.
     let removed_id = if is_editing_pane {
         ed.buf().id

@@ -78,6 +78,7 @@ impl Editor {
                         outline: false,
                         review_toc: false,
                         review_split: false,
+                        quickfix: false,
                     }],
                     None => continue,
                 }

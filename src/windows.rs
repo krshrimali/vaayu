@@ -36,6 +36,10 @@ pub struct Window {
     /// reasoning as `outline`.
     #[serde(skip)]
     pub review_split: bool,
+    /// `true` when this pane is the quickfix window (`:copen`), showing
+    /// `Editor::quickfix`. Never persisted, same reasoning as `outline`.
+    #[serde(skip)]
+    pub quickfix: bool,
 }
 /// A tab's saved pane-tree state, restored into the live
 /// `windows`/`window_layout`/`active_window`/`cur` fields on switch. Never
@@ -501,6 +505,7 @@ impl Editor {
             outline: false,
             review_toc: false,
             review_split: false,
+            quickfix: false,
         }
     }
     pub fn store_window(&mut self) {
@@ -512,6 +517,7 @@ impl Editor {
             let outline = self.windows[self.active_window].outline;
             let review_toc = self.windows[self.active_window].review_toc;
             let review_split = self.windows[self.active_window].review_split;
+            let quickfix = self.windows[self.active_window].quickfix;
             let mut w = self.capture_window();
             w.preview = preview;
             w.preview_scroll = scroll;
@@ -522,6 +528,7 @@ impl Editor {
             w.outline = outline;
             w.review_toc = review_toc;
             w.review_split = review_split;
+            w.quickfix = quickfix;
             self.windows[self.active_window] = w;
         }
     }
@@ -601,7 +608,7 @@ impl Editor {
     /// "quit", like nvim-tree users expect, not "leave just the tree on
     /// screen".
     pub fn only_sidebars_remain(&self) -> bool {
-        let sidebar = |w: &Window| w.file_tree || w.review_toc;
+        let sidebar = |w: &Window| w.file_tree || w.review_toc || w.quickfix;
         self.windows.len() > 1
             && !sidebar(&self.windows[self.active_window])
             && self
@@ -640,7 +647,7 @@ impl Editor {
     }
     /// Removes the active pane and focuses, in order of preference: the
     /// pane focused before it (`Ctrl-W p`), unless that is a sidebar (file
-    /// tree, outline, review contents); the pane that takes over its index;
+    /// tree, outline, review contents, quickfix); the pane that takes over its index;
     /// any non-sidebar pane; the pane at its index anyway. So closing the
     /// outline goes back to the buffer it was opened from even with the
     /// file tree open, instead of to whichever pane shifts into its slot.
@@ -671,7 +678,7 @@ impl Editor {
         if self.windows.len() == 1 {
             self.active_window = 0;
             let w = &self.windows[0];
-            if w.terminal.is_some() || w.file_tree || w.outline || w.review_toc {
+            if w.terminal.is_some() || w.file_tree || w.outline || w.review_toc || w.quickfix {
                 // A lone terminal / file-tree / outline pane can't be shown
                 // by the implicit single-window (buffer-only) state, so keep
                 // it as an explicit one-leaf layout instead of dropping it.
@@ -980,6 +987,14 @@ impl Editor {
             return;
         }
         let active = self.active_window;
+        // The quickfix window keeps its fixed height or width at the new
+        // edge, as in Vim (`Ctrl-W L` gives a vertical quickfix window).
+        if self.windows[active].quickfix {
+            if let Some(e) = crate::quickfix_pane::Edge::from_window_key(edge) {
+                self.dock_quickfix(active, e);
+            }
+            return;
+        }
         let Some(layout) = self.window_layout.take() else {
             return;
         };
@@ -1145,9 +1160,9 @@ impl Editor {
 }
 
 /// A pane that sits beside the editing panes (file tree, outline, review
-/// contents) rather than being one the user works in.
+/// contents, quickfix) rather than being one the user works in.
 fn is_sidebar(w: &Window) -> bool {
-    w.file_tree || w.outline || w.review_toc
+    w.file_tree || w.outline || w.review_toc || w.quickfix
 }
 
 /// Where pane index `i` ends up once pane `removed` is taken out: `None`
