@@ -113,7 +113,19 @@ fn main() -> anyhow::Result<()> {
         println!("vaayu {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
-    let web_options = web::Options::parse(&args)?;
+    let mut web_options = web::Options::parse(&args)?;
+    // A directory argument (`vy .`, `vy /abs/project`) becomes the working
+    // directory before the editor exists, so the project root, reviews,
+    // shada, the web session and language servers all start from it.
+    let start = cli::Start::from_arg(match &web_options {
+        Some(options) => options.file.as_deref(),
+        None => args.first().map(String::as_str),
+    });
+    start.enter()?;
+    if let (cli::Start::Dir(_), Some(options)) = (&start, web_options.as_mut()) {
+        // Not a file to hand to a running session or to open.
+        options.file = None;
+    }
 
     let config = Config::load();
     let mut ed = Editor::new(config);
@@ -140,20 +152,20 @@ fn main() -> anyhow::Result<()> {
     // Restore persisted registers/history/positions before opening the first
     // file so its cursor is restored and `q:`/`@` see prior state.
     ed.load_shada();
-    let file = match &web_options {
-        Some(options) => options.file.as_ref(),
-        None => args.first(),
-    };
-    if let Some(path) = file {
-        ed.open_file(PathBuf::from(path))?;
+    match start {
+        cli::Start::File(path) => ed.open_file(path)?,
+        cli::Start::Dir(_) => ed.toggle_file_tree(),
+        cli::Start::Empty => {}
     }
     // Every file named on the command line forms the argument list
-    // (`:args`, `:next`, `:prev`); the first is opened above.
+    // (`:args`, `:next`, `:prev`); the first is opened above. A directory
+    // is not a file to step through.
     if web_options.is_none() {
         ed.arglist = args
             .iter()
             .filter(|a| !a.starts_with('-'))
             .map(PathBuf::from)
+            .filter(|p| !p.is_dir())
             .collect();
     }
 
