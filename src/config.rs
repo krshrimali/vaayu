@@ -243,6 +243,10 @@ pub struct Config {
     /// under the cursor in Normal mode, insert the last inserted text in
     /// Insert mode.
     pub ctrl_a_select_all: bool,
+    /// Esc on the `:`/`/`/`?` command line goes to a Normal sub-mode for
+    /// Vim editing of the line (a second Esc, or Ctrl-C, cancels). Set
+    /// false for Vim's own behavior: Esc cancels at once.
+    pub cmdline_esc_normal: bool,
     pub jk_escape: bool,
     pub ignorecase: bool,
     pub smartcase: bool,
@@ -432,6 +436,7 @@ impl Default for Config {
             showbreak: String::new(),
             swap_0_and_caret: true,
             ctrl_a_select_all: true,
+            cmdline_esc_normal: true,
             jk_escape: true,
             ignorecase: true,
             smartcase: true,

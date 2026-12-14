@@ -459,47 +459,54 @@ fn move_picker_selection(p: &mut FilePicker, key: Key, page: usize) -> bool {
 
 pub fn handle(ed: &mut Editor, key: Key) {
     let query_normal = ed.file_picker.as_ref().is_some_and(|p| !p.qcursor.insert);
+    // A half-typed query command (`d`, `f`, `"a`, a count) owns the next
+    // key, even when that key is the leader.
+    let query_pending = ed
+        .file_picker
+        .as_ref()
+        .is_some_and(|p| p.qcursor.is_pending());
     let leader_pending = matches!(
         ed.pending.awaiting.as_ref(),
         Some(crate::normal::Awaiting::Leader { .. })
     );
     let leader_key = key.as_char().map(|c| c.to_string()) == Some(ed.config.leader.clone());
-    if leader_pending || (leader_key && query_normal) {
+    if leader_pending || (leader_key && query_normal && !query_pending) {
         crate::normal::handle(ed, key);
         return;
     }
-    if query_normal {
-        let page = ed.screen_rows.saturating_sub(4).max(2);
+    // A bare `p` either types into the query (Insert sub-mode) or puts a
+    // register into it (Normal sub-mode, see `crate::queryline`), so the
+    // preview toggle needs its own Ctrl-modified key instead of the
+    // Results-list convention's plain `p` -- Ctrl-e/Ctrl-y (scroll) stay
+    // the same since they're already Ctrl-modified and can't collide with
+    // either. Caught before the query so it wins over Ctrl-R's redo and
+    // insert-register meanings there.
+    if key == Key::Ctrl('r') {
         if let Some(p) = &mut ed.file_picker {
-            if move_picker_selection(p, key, page) {
-                return;
-            }
+            p.preview = !p.preview;
+            p.preview_scroll = 0;
         }
-        if key == Key::Char(':') {
-            ed.enter_command(crate::mode::CommandKind::Ex);
-            return;
-        }
+        return;
     }
     // Computed up front (a cheap filter over <=100 entries) so it's ready
     // for `refilter` below without needing a fresh immutable borrow of
     // `ed` while `ed.file_picker` is already borrowed mutably.
     let recent = ed.recent_relative_files();
+    let page = ed.screen_rows.saturating_sub(4).max(2);
+    let mut key = key;
     if let Some(p) = &mut ed.file_picker {
-        // `y`/`Y` yank the query text to the unnamed/clipboard register --
-        // only in the query bar's Normal sub-mode (`queryline`), where a
-        // letter is a command rather than something to type; caught here,
-        // before `queryline::handle`, since yanking needs `ed.registers`,
-        // which that Editor-agnostic module deliberately has no access to.
-        if !p.qcursor.insert && matches!(key, Key::Char('y') | Key::Char('Y')) {
-            let text = p.query.clone();
-            ed.registers.set(Some('+'), text, false);
-            ed.set_message("Yanked query to the + register");
-            return;
-        }
-        if let Some(changed) = crate::queryline::handle(&mut p.query, &mut p.qcursor, key) {
-            if changed {
-                p.refilter(&ed.all_files, &recent);
+        match crate::queryline::handle(&mut p.query, &mut p.qcursor, key, &mut ed.registers) {
+            crate::queryline::Outcome::Done(changed) => {
+                if changed {
+                    p.refilter(&ed.all_files, &recent);
+                }
+                return;
             }
+            crate::queryline::Outcome::Pass(k) => key = k,
+        }
+        // The query's Normal sub-mode hands list keys (`j`/`k`/`G`, `gg`
+        // as Home, Ctrl-d/u) back here.
+        if !p.qcursor.insert && move_picker_selection(p, key, page) {
             return;
         }
         // Tab marks/unmarks the highlighted match for `Ctrl-Q`
@@ -512,6 +519,10 @@ pub fn handle(ed: &mut Editor, key: Key) {
             }
             return;
         }
+    }
+    if query_normal && key == Key::Char(':') {
+        ed.enter_command(crate::mode::CommandKind::Ex);
+        return;
     }
     match key {
         Key::Esc => {
@@ -556,18 +567,6 @@ pub fn handle(ed: &mut Editor, key: Key) {
         Key::Up | Key::Ctrl('p') => {
             if let Some(p) = &mut ed.file_picker {
                 p.selected = p.selected.saturating_sub(1);
-                p.preview_scroll = 0;
-            }
-        }
-        // A bare `p` either types into the query (Insert sub-mode) or
-        // pastes into it (Normal sub-mode, see `crate::queryline`), so the
-        // preview toggle needs its own Ctrl-modified key instead of the
-        // Results-list convention's plain `p` -- Ctrl-e/Ctrl-y (scroll)
-        // stay the same since they're already Ctrl-modified and can't
-        // collide with either.
-        Key::Ctrl('r') => {
-            if let Some(p) = &mut ed.file_picker {
-                p.preview = !p.preview;
                 p.preview_scroll = 0;
             }
         }

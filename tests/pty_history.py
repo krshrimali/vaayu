@@ -47,13 +47,13 @@ for cols,rows in [(40,12),(100,24),(180,50)]:
             assert bottom().strip()==":set wrap", repr(bottom())
             key("\x1b[B",.15)  # Down arrow
             assert bottom().strip()==":set number", repr(bottom())
-            key("\x1b",.2)
+            key("\x03",.2)  # Ctrl-C cancels (Esc would enter the line's Normal mode)
             # Search history is independent of command history.
             key("/needle\r",.2)
             key("/",.1)
             key("\x1b[A",.15)
             assert bottom().strip()=="/needle", repr(bottom())
-            key("\x1b",.2)
+            key("\x03",.2)
             key(":",.1)
             key("\x1b[A",.15)
             assert bottom().strip()==":set number", \

@@ -46,7 +46,10 @@ for cols,rows in [(40,12),(100,24),(180,50)]:
             key("/UNIQUEHIT",.4)
             assert "NEIGHBOURMARK" in text(), \
                 ("incsearch should scroll the view to preview the match\n"+text())
-            # Esc restores the original view.
+            # Esc Esc (the first enters the search line's Normal mode)
+            # cancels and restores the original view.
+            key("\x1b",.3)
+            assert "NEIGHBOURMARK" in text(), ("one Esc keeps the preview\n"+text())
             key("\x1b",.3)
             assert "NEIGHBOURMARK" not in text() and "row000" in text(), \
                 ("Esc should restore the pre-search view\n"+text())

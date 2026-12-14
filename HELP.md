@@ -184,8 +184,9 @@ stack too. For any other command use :make.
 
 PROJECT NAVIGATION
 Ctrl-P / ,ff           File picker · Ctrl-Q sends its matches to quickfix
-                       Query starts in Insert mode. Esc leaves query entry;
-                       in Normal mode j/k, gg/G, Ctrl-D/U and PageDown/Up
+                       Query starts in Insert mode. Esc leaves query entry
+                       for Vim Normal mode on the query (see "Input fields:
+                       Vim"); there j/k, gg/G, Ctrl-D/U and PageDown/Up
                        move the list, : opens Ex, leader mappings work.
                        i edits the query; another Esc closes the picker.
                        Ctrl-V/Ctrl-X open the selection into a new vertical/
@@ -682,6 +683,22 @@ Tabs                   The tabline shows each tab's file ( 1 main.rs+ );
 Command line Ctrl-R    Ctrl-R {reg} inserts a register (Ctrl-R + the
                        clipboard); Ctrl-R Ctrl-W the word under the cursor,
                        Ctrl-R Ctrl-A the WORD, Ctrl-R Ctrl-L the line.
+Input fields: Vim      Every one-line input (: / ? lines, file picker, live
+                       grep, results filter, :far fields, tree filter) opens
+                       in Insert. Esc moves to its Normal mode: counts, "reg,
+                       h l 0 ^ $ | w b e ge W B E gE f F t T ; ,
+                       d c y g~ gu gU + motion or iw aw iW aW i" i' i` i( i[
+                       i{ i< (and a…), dd cc yy g~~ guu gUU, x X D C s S r ~
+                       p P, i a I A gI, u / Ctrl-R redo, . repeat, v / V
+                       Visual (o, iw…, d c y ~ u U r p I A). An Insert run
+                       undoes as one step; Insert keeps Ctrl-W Ctrl-U Ctrl-H
+                       and Ctrl-R {reg}. j k G gg Ctrl-D/U move the list,
+                       : opens Ex, Enter accepts. Esc again closes (picker,
+                       results) or cancels (: / ?; Ctrl-C always cancels);
+                       on : / ? j/k walk history. :set nocmdline_esc_normal
+                       makes one Esc cancel : / ? again, as in Vim. The
+                       picker keeps Ctrl-R for its preview; , is the leader
+                       there, so use ; to repeat f/t.
 q:                     The command-history picker (Enter reruns one).
 gc{motion} / gcc       Toggle line comments (Visual gc too), with the file
                        type's marker at the block's indent; `.` repeats.

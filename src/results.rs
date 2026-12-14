@@ -527,6 +527,32 @@ fn wrap_chunks(s: &str, width: usize) -> Vec<String> {
         .map(|c| c.iter().collect())
         .collect()
 }
+
+/// List keys the query/filter field's Normal sub-mode hands back
+/// (`j`/`k`/`G`, `gg` as Home, Ctrl-d/u): they move the list cursor, as
+/// they do with the field closed. Returns whether `key` was one.
+fn query_list_motion(ed: &mut Editor, key: Key) -> bool {
+    let half = ed.screen_rows / 2;
+    let Some(r) = ed.results.as_mut() else {
+        return false;
+    };
+    if r.qcursor.insert {
+        return false;
+    }
+    let last = r.entries.len().saturating_sub(1);
+    let next = match key {
+        Key::Char('j') => (r.cursor + 1).min(last),
+        Key::Char('k') => r.cursor.saturating_sub(1),
+        Key::Char('G') => last,
+        Key::Home => 0,
+        Key::Ctrl('d') => (r.cursor + half).min(last),
+        Key::Ctrl('u') => r.cursor.saturating_sub(half),
+        _ => return false,
+    };
+    r.move_cursor(next);
+    true
+}
+
 pub fn handle(ed: &mut Editor, key: Key) {
     if ed.results.is_none() {
         ed.enter_normal();
@@ -591,11 +617,15 @@ pub fn handle(ed: &mut Editor, key: Key) {
         .as_ref()
         .is_some_and(|r| r.search_input.is_some() || r.filter_input);
     let query_normal = ed.results.as_ref().is_some_and(|r| !r.qcursor.insert);
-    if leader_pending || (leader_key && (!query_editing || query_normal)) {
+    // A half-typed query command (`d`, `f`, `"a`, a count) owns the next
+    // key, even the leader or `:` (`f:` finds a colon).
+    let query_pending =
+        query_editing && ed.results.as_ref().is_some_and(|r| r.qcursor.is_pending());
+    if leader_pending || (leader_key && (!query_editing || query_normal) && !query_pending) {
         crate::normal::handle(ed, key);
         return;
     }
-    if query_normal && key == Key::Char(':') {
+    if query_normal && !query_pending && key == Key::Char(':') {
         ed.remember_results();
         ed.enter_command(crate::mode::CommandKind::Ex);
         ed.cmdline_over_results = true;
@@ -604,19 +634,17 @@ pub fn handle(ed: &mut Editor, key: Key) {
     let searching = ed.results.as_ref().unwrap().search_input;
     if let Some(forward) = searching {
         let r = ed.results.as_mut().unwrap();
-        // `y`/`Y` yank the query in the query bar's Normal sub-mode (see
-        // `picker.rs`'s identical carve-out, for the same reason: this
-        // needs `ed.registers`, which `queryline` deliberately can't see).
-        if !r.qcursor.insert && matches!(key, Key::Char('y') | Key::Char('Y')) {
-            let text = r.query.clone();
-            ed.registers.set(Some('+'), text, false);
-            ed.set_message("Yanked query to the + register");
-            return;
-        }
-        if let Some(changed) = crate::queryline::handle(&mut r.query, &mut r.qcursor, key) {
-            if changed && r.live {
-                ed.schedule_grep();
-            }
+        let key =
+            match crate::queryline::handle(&mut r.query, &mut r.qcursor, key, &mut ed.registers) {
+                crate::queryline::Outcome::Done(changed) => {
+                    if changed && r.live {
+                        ed.schedule_grep();
+                    }
+                    return;
+                }
+                crate::queryline::Outcome::Pass(k) => k,
+            };
+        if query_list_motion(ed, key) {
             return;
         }
         let r = ed.results.as_mut().unwrap();
@@ -661,16 +689,17 @@ pub fn handle(ed: &mut Editor, key: Key) {
     }
     if ed.results.as_ref().unwrap().filter_input {
         let r = ed.results.as_mut().unwrap();
-        if !r.qcursor.insert && matches!(key, Key::Char('y') | Key::Char('Y')) {
-            let text = r.filter.clone();
-            ed.registers.set(Some('+'), text, false);
-            ed.set_message("Yanked filter to the + register");
-            return;
-        }
-        if let Some(changed) = crate::queryline::handle(&mut r.filter, &mut r.qcursor, key) {
-            if changed {
-                r.apply_filter();
-            }
+        let key =
+            match crate::queryline::handle(&mut r.filter, &mut r.qcursor, key, &mut ed.registers) {
+                crate::queryline::Outcome::Done(changed) => {
+                    if changed {
+                        r.apply_filter();
+                    }
+                    return;
+                }
+                crate::queryline::Outcome::Pass(k) => k,
+            };
+        if query_list_motion(ed, key) {
             return;
         }
         let r = ed.results.as_mut().unwrap();

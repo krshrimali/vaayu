@@ -260,6 +260,8 @@ pub struct FileTree {
     /// ancestors). `filter_input` is whether keys are going to the query.
     pub filter: String,
     pub filter_input: bool,
+    /// Cursor and Vim sub-mode for `filter` while typing it (`crate::queryline`).
+    pub filter_cursor: crate::queryline::QueryCursor,
     /// `git status` letters per file, from the latest background refresh.
     pub git_status: HashMap<PathBuf, char>,
     /// Per-directory roll-up of `git_status` (the most significant letter
@@ -466,6 +468,7 @@ impl FileTree {
             bookmarks: BTreeSet::new(),
             filter: String::new(),
             filter_input: false,
+            filter_cursor: crate::queryline::QueryCursor::default(),
             git_status: HashMap::new(),
             git_dirs: HashMap::new(),
             gitignored: BTreeSet::new(),
@@ -2790,19 +2793,40 @@ fn with_tree(ed: &mut Editor, f: impl FnOnce(&mut FileTree)) {
     }
 }
 
-fn filter_key(ed: &mut Editor, key: Key) {
-    match key {
-        Key::Esc => {
-            with_tree(ed, |t| {
-                let anchor = t.selected().map(|n| n.path.clone());
-                t.clear_filter();
-                t.rebuild();
-                if let Some(a) = anchor {
-                    t.reveal(&a);
-                }
-            });
-            ed.set_message("");
+/// Drops the filter, keeping the selected node revealed.
+fn clear_tree_filter(ed: &mut Editor) {
+    with_tree(ed, |t| {
+        let anchor = t.selected().map(|n| n.path.clone());
+        t.clear_filter();
+        t.rebuild();
+        if let Some(a) = anchor {
+            t.reveal(&a);
         }
+    });
+    ed.set_message("");
+}
+
+fn filter_key(ed: &mut Editor, key: Key) {
+    // The query is edited with `crate::queryline`: Esc first leaves typing
+    // for its Normal sub-mode; keys it hands back are the tree's.
+    let Some(t) = ed.file_tree.as_mut() else {
+        return;
+    };
+    let typing = t.filter_cursor.insert;
+    let key =
+        match crate::queryline::handle(&mut t.filter, &mut t.filter_cursor, key, &mut ed.registers)
+        {
+            crate::queryline::Outcome::Done(changed) => {
+                if changed {
+                    ed.refilter_tree();
+                    ed.report_tree_filter();
+                }
+                return;
+            }
+            crate::queryline::Outcome::Pass(k) => k,
+        };
+    match key {
+        Key::Esc => clear_tree_filter(ed),
         Key::Enter => with_tree(ed, |t| {
             t.filter_input = false;
             if t.filter.is_empty() {
@@ -2810,24 +2834,10 @@ fn filter_key(ed: &mut Editor, key: Key) {
                 t.rebuild();
             }
         }),
-        Key::Backspace => {
-            with_tree(ed, |t| {
-                t.filter.pop();
-            });
-            ed.refilter_tree();
-            ed.report_tree_filter();
-        }
-        Key::Ctrl('u') => {
-            with_tree(ed, |t| t.filter.clear());
-            ed.refilter_tree();
-        }
         Key::Down | Key::Ctrl('n') | Key::Ctrl('j') => with_tree(ed, |t| t.move_cursor(1)),
         Key::Up | Key::Ctrl('p') | Key::Ctrl('k') => with_tree(ed, |t| t.move_cursor(-1)),
-        Key::Char(c) | Key::Literal(c) => {
-            with_tree(ed, |t| t.filter.push(c));
-            ed.refilter_tree();
-            ed.report_tree_filter();
-        }
+        Key::Char('j') if !typing => with_tree(ed, |t| t.move_cursor(1)),
+        Key::Char('k') if !typing => with_tree(ed, |t| t.move_cursor(-1)),
         _ => {}
     }
 }
@@ -3142,7 +3152,10 @@ fn handle_key_inner(ed: &mut Editor, key: Key) {
         Key::Char('m') => ed.tree_toggle_bookmark(),
         Key::Char('B') => ed.show_tree_bookmarks(),
         Key::Char('/') | Key::Char('f') => {
-            with_tree(ed, |t| t.filter_input = true);
+            with_tree(ed, |t| {
+                t.filter_input = true;
+                t.filter_cursor = crate::queryline::QueryCursor::at_end(&t.filter);
+            });
             ed.start_file_scan();
             ed.report_tree_filter();
         }
@@ -3163,7 +3176,7 @@ fn handle_key_inner(ed: &mut Editor, key: Key) {
         Key::Esc => {
             let Some(t) = &mut ed.file_tree else { return };
             if !t.filter.is_empty() {
-                filter_key(ed, Key::Esc);
+                clear_tree_filter(ed);
             } else if !t.marked.is_empty() {
                 t.marked.clear();
                 ed.set_message("Marks cleared");
@@ -4009,6 +4022,12 @@ mod tests {
         let mut e = editor_with_tree(&root);
         handle_key(&mut e, Key::Char('/'));
         handle_key(&mut e, Key::Char('b'));
+        handle_key(&mut e, Key::Esc);
+        assert!(
+            e.file_tree.as_ref().unwrap().filter_input,
+            "the first Esc only leaves typing for the query's Normal sub-mode"
+        );
+        assert_eq!(e.file_tree.as_ref().unwrap().filter, "b");
         handle_key(&mut e, Key::Esc);
         assert!(e.file_tree.as_ref().unwrap().filter.is_empty());
         assert!(!e.file_tree.as_ref().unwrap().filter_input);

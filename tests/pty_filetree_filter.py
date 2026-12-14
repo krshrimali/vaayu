@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """File tree: / live-filters the currently-loaded nodes by substring;
-Backspace narrows back, Esc clears the filter, Enter keeps it while
+Backspace narrows back, Esc Esc clears the filter, Enter keeps it while
 returning to normal navigation -- driven through a real PTY."""
 import codecs, fcntl, os, pathlib, pty, select, signal, struct, sys, tempfile, termios, time
 import pyte
@@ -51,7 +51,10 @@ for cols,rows in [(40,12),(100,24),(180,50)]:
             assert "apple.txt" in tree_text() and "banana.txt" in tree_text(), \
                 ("backspacing to 'a' should show apple.txt and banana.txt again\n"+tree_text())
             assert "cherry.txt" not in tree_text()
-            key("\x1b",.2)  # Esc clears the filter entirely
+            key("\x1b",.2)  # Esc leaves typing for the filter's Normal mode
+            assert "cherry.txt" not in tree_text(), \
+                ("one Esc keeps the filter\n"+tree_text())
+            key("\x1b",.2)  # Esc again clears the filter entirely
             assert "cherry.txt" in tree_text(), \
                 ("Esc should clear the filter, restoring cherry.txt\n"+tree_text())
             # Enter keeps the filter applied while returning to navigation.

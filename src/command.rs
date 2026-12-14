@@ -29,14 +29,9 @@ pub fn handle(ed: &mut Editor, key: Key) {
     // Any key other than Tab/BackTab ends a completion cycle.
     let completing = matches!(key, Key::Tab | Key::BackTab);
 
-    // Esc always cancels immediately, matching real Vim/Neovim's own
-    // command line: unlike the picker/results query bars (`crate::
-    // queryline`'s Insert/Normal sub-mode), this one is deliberately
-    // never modal, so Esc is intercepted here rather than reaching
-    // `queryline::handle` below (whose own Esc would otherwise just drop
-    // to a Normal sub-mode this prompt doesn't have).
     // `Ctrl-R {reg}` inserts a register, as in Vim; `Ctrl-R Ctrl-W` the
-    // word under the cursor, `Ctrl-A` the WORD, `Ctrl-L` the line.
+    // word under the cursor, `Ctrl-A` the WORD, `Ctrl-L` the line. Only
+    // while typing: in the line's Normal sub-mode Ctrl-R is redo.
     if std::mem::take(&mut ed.cmdline_ctrl_r) {
         if let Some(text) = ctrl_r_text(ed, key) {
             let text = crate::queryline::sanitize_paste(&text);
@@ -46,13 +41,13 @@ pub fn handle(ed: &mut Editor, key: Key) {
         }
         return;
     }
-    if key == Key::Ctrl('r') {
+    if key == Key::Ctrl('r') && ed.cmdline_qcursor.insert {
         ed.cmdline_ctrl_r = true;
         return;
     }
     // The `=` prompt of Insert mode's `Ctrl-R =`: Enter inserts the value
     // and Esc returns to Insert without it.
-    if ed.expr_prompt && matches!(key, Key::Enter | Key::Esc) {
+    if ed.expr_prompt && matches!(key, Key::Enter | Key::Esc | Key::Ctrl('c')) {
         ed.expr_prompt = false;
         let src = std::mem::take(&mut ed.cmdline);
         ed.cmdline_qcursor = crate::queryline::QueryCursor::default();
@@ -65,42 +60,47 @@ pub fn handle(ed: &mut Editor, key: Key) {
         }
         return;
     }
-    if key == Key::Esc {
-        ed.cmdline.clear();
-        ed.cancel_incsearch();
-        cancel_search_operator(ed, is_search);
-        ed.enter_normal();
-        resume_search_visual(ed);
-        ed.cmdline_completions.clear();
-        ed.cmdline_completion_index = None;
+    // Esc goes from typing to the line's Normal sub-mode (`crate::
+    // queryline`), where the line is edited with Vim keys; Esc there, or
+    // Ctrl-C anywhere, cancels. With `cmdline_esc_normal` off, Esc cancels
+    // at once, as in Vim.
+    let qc = &ed.cmdline_qcursor;
+    let esc_cancels = !ed.config.cmdline_esc_normal || (qc.is_normal() && !qc.is_pending());
+    if key == Key::Ctrl('c') || (key == Key::Esc && esc_cancels) {
+        cancel_cmdline(ed, is_search);
         return;
     }
-    // Backspace on an already-empty line exits (unchanged from before);
-    // a non-empty line's Backspace goes through `queryline` below, which
-    // deletes at the cursor rather than always the last character.
-    if key == Key::Backspace && ed.cmdline.is_empty() {
-        ed.cancel_incsearch();
-        cancel_search_operator(ed, is_search);
-        ed.enter_normal();
-        resume_search_visual(ed);
-        ed.cmdline_completions.clear();
-        ed.cmdline_completion_index = None;
+    // Backspace on an already-empty line exits while typing; in Normal
+    // sub-mode it is `h`.
+    if key == Key::Backspace && ed.cmdline.is_empty() && ed.cmdline_qcursor.insert {
+        cancel_cmdline(ed, is_search);
         return;
     }
-    // `cmdline_qcursor.insert` never goes false here (Esc never reaches
-    // it), so this only ever exercises `queryline`'s Insert-sub-mode
-    // editing -- cursor motion, mid-string insert/delete, Ctrl-w/Ctrl-u --
-    // giving the command line a real cursor for the first time (it used
-    // to only ever append/pop the last character) without changing what
-    // typing a letter like `h`/`w`/`b` does.
-    if let Some(changed) = crate::queryline::handle(&mut ed.cmdline, &mut ed.cmdline_qcursor, key) {
-        if changed {
-            on_cmdline_changed(ed, kind);
+    let was_insert = ed.cmdline_qcursor.insert;
+    let key = match crate::queryline::handle(
+        &mut ed.cmdline,
+        &mut ed.cmdline_qcursor,
+        key,
+        &mut ed.registers,
+    ) {
+        crate::queryline::Outcome::Done(changed) => {
+            if changed {
+                on_cmdline_changed(ed, kind);
+            }
+            if !completing {
+                ed.cmdline_completions.clear();
+                ed.cmdline_completion_index = None;
+            }
+            return;
         }
-        if !completing {
-            ed.cmdline_completions.clear();
-            ed.cmdline_completion_index = None;
-        }
+        crate::queryline::Outcome::Pass(k) => k,
+    };
+    // In Normal sub-mode `j`/`k` step through history, as `Down`/`Up` do,
+    // and the recalled line stays in Normal sub-mode.
+    if !was_insert && matches!(key, Key::Char('j') | Key::Char('k')) {
+        history_step(ed, kind, key == Key::Char('k'));
+        ed.cmdline_qcursor.set_normal(&ed.cmdline);
+        on_cmdline_changed(ed, kind);
         return;
     }
     match key {
@@ -675,6 +675,18 @@ fn path_candidates(ed: &Editor, token: &str) -> Vec<String> {
     }
     out.sort();
     out
+}
+
+/// Leaves the command line without running it.
+fn cancel_cmdline(ed: &mut Editor, is_search: bool) {
+    ed.cmdline.clear();
+    ed.cmdline_qcursor = crate::queryline::QueryCursor::default();
+    ed.cancel_incsearch();
+    cancel_search_operator(ed, is_search);
+    ed.enter_normal();
+    resume_search_visual(ed);
+    ed.cmdline_completions.clear();
+    ed.cmdline_completion_index = None;
 }
 
 /// Cycles through command/search history, matching Vim's Up/Down (and
@@ -2561,6 +2573,8 @@ pub fn run_ex(ed: &mut Editor, raw: &str) {
         "set" => match rest.trim() {
             "ctrl_a_select_all" => ed.config.ctrl_a_select_all = true,
             "noctrl_a_select_all" => ed.config.ctrl_a_select_all = false,
+            "cmdline_esc_normal" => ed.config.cmdline_esc_normal = true,
+            "nocmdline_esc_normal" => ed.config.cmdline_esc_normal = false,
             "wrap" => ed.config.wrap = true,
             "nowrap" => ed.config.wrap = false,
             "number" => ed.config.number = true,
