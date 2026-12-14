@@ -2197,6 +2197,22 @@ fn ex_command_e_force_reloads_the_current_buffer() {
     std::fs::remove_dir_all(root).ok();
 }
 #[test]
+fn opening_a_directory_explains_itself_instead_of_failing_to_read() {
+    let dir = temp();
+    let mut e = editor("");
+    let before = e.buffers.len();
+    let err = e.open_file(dir.clone()).unwrap_err().to_string();
+    assert!(err.contains("is a directory"), "{err}");
+    assert!(!err.contains("os error"), "{err}");
+    assert_eq!(e.buffers.len(), before, "no buffer for a directory");
+    assert!(e.buf().path.is_none());
+    // `:e DIR` goes through `open_file` and shows the same message.
+    let dir_arg = dir.display().to_string();
+    crate::command::run_ex(&mut e, &format!("e {dir_arg}"));
+    assert!(e.message.contains("is a directory"), "{}", e.message);
+    std::fs::remove_dir_all(dir).ok();
+}
+#[test]
 fn switch_project_updates_root_and_drops_any_open_file_tree() {
     let root = temp();
     let other = temp();

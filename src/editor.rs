@@ -1470,6 +1470,14 @@ impl Editor {
     }
 
     pub fn open_file(&mut self, path: PathBuf) -> anyhow::Result<()> {
+        // Reading a directory fails with a bare "Is a directory (os error
+        // 21)"; say what happened instead (`:e .`, `:tabe src/`).
+        if path.is_dir() {
+            anyhow::bail!(
+                "{} is a directory: use :cd to work in it, or ,ft for the file tree",
+                path.display()
+            );
+        }
         // Focus an already-open buffer for this file instead of loading a
         // second, independent copy of it -- without this, :e (and LSP
         // goto-definition) on an already-open file reads disk into a
