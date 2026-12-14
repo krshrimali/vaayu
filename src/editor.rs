@@ -578,6 +578,13 @@ pub struct Editor {
     /// (`Some(true)`) or `:horizontal` (`Some(false)`); agent panes use it
     /// over `ai_split`. Cleared when that command returns.
     pub split_override: Option<bool>,
+    /// The side forced for the command being run by `:topleft`/`:aboveleft`
+    /// (`Some(true)`, top or left) or `:botright`/`:belowright`
+    /// (`Some(false)`); the quickfix window uses it. Cleared when that
+    /// command returns.
+    pub split_edge: Option<bool>,
+    /// Where the quickfix window (`:copen`) docks and how it is scrolled.
+    pub qf_pane: crate::quickfix_pane::QfPane,
     /// The live key event behind the `Key` being handled, set by the main
     /// loop around `feed_key`, so a terminal pane can forward the modifiers
     /// (Alt, Shift+Enter, Ctrl+arrows) that `Key` does not model.
@@ -910,6 +917,8 @@ impl Editor {
             symbol_index_rx: None,
             symbols_stale: Vec::new(),
             split_override: None,
+            split_edge: None,
+            qf_pane: Default::default(),
             raw_key: None,
             terminal_literal_next: false,
             toasts: Vec::new(),
@@ -1670,6 +1679,10 @@ impl Editor {
                 && self.mode == Mode::Results
                 && self.results.as_ref().is_some_and(|r| r.menu)
             {
+                return;
+            }
+            // The quickfix window already is the quickfix list.
+            if key == Key::Ctrl('q') && self.mode == Mode::Normal && self.active_quickfix_window() {
                 return;
             }
             if key == Key::Ctrl('q') {

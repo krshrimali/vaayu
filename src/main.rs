@@ -56,6 +56,7 @@ mod progress;
 mod projects;
 mod pty;
 mod queryline;
+mod quickfix_pane;
 mod recovery;
 mod registers;
 mod render;

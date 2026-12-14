@@ -4,6 +4,12 @@
 
 `vy .`, `vy /abs/project` and `vy rel/dir` failed with "Is a directory (os error 21)". A directory argument now becomes the project: Vaayu changes into it before the editor starts, so the project root, reviews, shada, the `--web` session and language servers all start from it, and the file tree opens there. `:e DIR` (and `:tabe`, `:split` and the other commands that open a file) now says the path is a directory instead of showing the OS error. See [src/cli.rs](src/cli.rs), [src/main.rs](src/main.rs) and [tests/pty_open_directory.py](tests/pty_open_directory.py).
 
+## Quickfix window — 2026-12-14
+
+`:copen` now opens the quickfix list in a split window docked at an edge of the screen, as in Vim, instead of the full-screen list. It opens at the bottom, ten rows tall, and takes focus. `:copen N` sets the height, `:vert copen [N]` puts it on the right, and `:topleft`/`:botright` (or `:aboveleft`/`:belowright`) pick the side. While it is focused, `Ctrl-W H`/`J`/`K`/`L` move it to an edge and keep its size, and a bare `:copen` reopens it where it was. `,cq` toggles it, and `:cclose` (or `q`) closes it and returns focus. `:cwindow` opens it only when the list has entries and closes it otherwise.
+
+
+
 ## Diagnostic lines, mouse-hover opt-in, and Alt-click jumps — 2026-12-04
 
 A new `diagnostics_virtual_lines` option (default off, `,le` or `:set [no]diagnosticlines`) draws each line's diagnostics as virtual rows underneath it: the rightmost message leads, rails run under the rest, a shared column forks, long messages wrap, and severity colors them. The rows are part of the layout, so scrolling, the cursor, the minimap and clicks all see them, and clicking one jumps to its diagnostic. See [src/diaglines.rs](src/diaglines.rs) and [render](src/render.rs).
