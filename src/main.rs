@@ -128,7 +128,13 @@ fn main() -> anyhow::Result<()> {
         options.file = None;
     }
 
-    let config = Config::load();
+    // A config file that does not parse is reported in the editor (an
+    // eprintln here would be wiped by the alternate screen) and the
+    // defaults are used.
+    let (config, config_error) = match Config::load_checked() {
+        Ok(config) => (config, None),
+        Err(e) => (Config::default(), Some(e)),
+    };
     let mut ed = Editor::new(config);
     // Opened here, not in `Editor::new`, so test fixtures never write to
     // the real user's log.
@@ -144,6 +150,9 @@ fn main() -> anyhow::Result<()> {
     }
     if let Err(e) = task_tracker::rollover_overdue(chrono::Local::now().date_naive()) {
         ed.set_message(format!("task rollover: {e}"));
+    }
+    if let Some(e) = &config_error {
+        ed.set_message(format!("{e} — using defaults; fix it and :configreload"));
     }
     // Recorded here, not inside `Editor::new` itself, so every one of
     // the hundreds of `editor("")` test fixtures across the test suite

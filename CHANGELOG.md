@@ -1,5 +1,22 @@
 # Documentation change coverage
 
+## Bug sweep: config errors, floating terminal, reloads, :set, history, completion, tours — 2026-12-14
+
+Found by driving the editor in PTYs and by replaying keystrokes through Vim as an oracle.
+
+- A config file that does not parse was reported with `eprintln!` before the alternate screen wiped it, and the editor silently ran on the defaults. The error (with its line) is now the startup message. `:configreload` with a broken file keeps the settings in effect instead of resetting them to the defaults. See [src/config.rs](src/config.rs) and [src/main.rs](src/main.rs).
+- An unfocused floating terminal (`Ctrl-W` in it) was killed, shell and output, by anything that dismissed it: entering Insert or `:`, the cursor moving, a stray Esc in the buffer, a hover replacing it. Those now only hide it; `Ctrl-\` brings back the same session. Esc / Ctrl-Q inside the focused float still close it. See [src/float.rs](src/float.rs).
+- When a file shrank on disk, auto-reload and `:e!` put the cursor on the empty line after the final newline and the window drew blank. The cursor now lands on the last real line. See [src/buffer.rs](src/buffer.rs).
+- Insert mode numbered the empty line after the final newline below the last line. It is now drawn only while the cursor is on it. See [src/render.rs](src/render.rs).
+- `:set nu`, `:set nonu`, `:set rnu` and the other short names did nothing. `:set` now takes several options (`:set nu rnu`), `opt!` / `invopt` toggles and `opt?` queries for the boolean options, and Tab completes option names (`:set relat<Tab>`, `:set nowr<Tab>`). See [src/command.rs](src/command.rs).
+- Up/Down in `:` and `/` ignored what was typed; as in Vim they now recall only entries starting with it (Ctrl-P/Ctrl-N still walk every entry).
+- Tab completed paths only for `:e`, `:w`, `:sp` and a few others; `:tabe`, `:tabedit`, `:r`, `:new`, `:vnew`, `:so` and `:badd` now complete them too.
+- Typing a language server's trigger character (`p.`, `Foo::`) never asked it for completions until a letter followed. See [src/editor.rs](src/editor.rs) and [src/insert.rs](src/insert.rs).
+- Insert-mode Ctrl-T on a blank line did nothing; it now indents it.
+- Indent detection took the smallest leading-space run in the file, so one two-space continuation line made a four-space file `shiftwidth=2`. It now takes the most common indent step between lines. See [src/indent.rs](src/indent.rs).
+- `:toursteps` showed each step's authored line (stale once the code moves) at the end of the row, where a long summary cut it to `· sr`. It now leads with the file and the anchor-resolved lines. See [src/tour.rs](src/tour.rs).
+- HELP said Esc clears the file tree filter; since Vim input fields the first Esc enters the filter's Normal mode and the second clears it.
+
 ## Vim Normal and Visual mode in every input field — 2026-12-14
 
 Every one-line input field now has the Vim grammar a buffer has: the `:`/`/`/`?` command line, the file picker query, the live-grep query, a Results list's `f` filter, the `:far` fields and the file tree's `/` filter. Each opens in Insert; Esc moves to Normal, with counts, registers (`"a`, `"+`), `h l 0 ^ $ | w b e ge W B E gE f F t T ; ,`, the operators `d c y g~ gu gU` over any motion or text object (`iw aw iW aW`, quotes, `()` `[]` `{}` `<>`), `dd cc yy g~~ guu gUU`, `x X D C s S r ~ p P`, `i a I A gI`, Visual `v`/`V` (with `o`, text objects, `d c y ~ u U r p I A`), `u` / Ctrl-R and `.`. A whole Insert run undoes as one step, and yanks and deletes share registers with buffers. `j k G gg Ctrl-D/U` still move the list, and Enter accepts from either mode. The engine is [src/queryline.rs](src/queryline.rs); the Visual selection is highlighted and the sub-mode is shown in the status line (`COMMAND·N`, `SEARCH·V`) or the footer (`-- NORMAL --`).

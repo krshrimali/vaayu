@@ -408,7 +408,8 @@ fn handle_inner(ed: &mut Editor, key: Key) {
             // up with the block it closes (smartindent).
             ed.electric_dedent(c);
             insert_char(ed, c);
-            if crate::completion::is_word_char(c) {
+            let (line, col) = ed.cursor();
+            if crate::completion::is_word_char(c) || ed.completion_trigger_before(line, col) {
                 ed.update_completion();
             } else {
                 ed.close_completion();
@@ -905,6 +906,18 @@ fn shift_line(ed: &mut Editor, right: bool) {
     let (line, col) = ed.cursor();
     let before = ed.buf().line_len(line);
     let sw = ed.buf().shiftwidth;
+    if right && ed.buf().line_text(line).trim().is_empty() {
+        // `>` skips blank lines, but Ctrl-T on one is asking for indent
+        // to type at, as in Vim.
+        let unit = if ed.buf().expandtab {
+            " ".repeat(sw.max(1))
+        } else {
+            "\t".to_string()
+        };
+        ed.buf_mut().insert_str(line, col.min(before), &unit);
+        ed.set_cursor_insert(line, col.min(before) + unit.chars().count());
+        return;
+    }
     crate::operator::indent_lines(ed.buf_mut(), line, line, right, sw);
     let after = ed.buf().line_len(line);
     let new_col = (col as isize + after as isize - before as isize).max(0) as usize;

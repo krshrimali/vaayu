@@ -83,7 +83,9 @@ def run(binary, cols, rows, artifacts=None):
             session.wait("Plain step")
             pinned(2)
             session.key(":toursteps\r")
-            session.wait("[2] Plain step")
+            # The step's location leads, then its summary.
+            session.wait("Plain step")
+            session.wait("[2] ")
             assert "[2]" in session.screen.display[session.screen.cursor.y], session.text()
             assert "�" not in session.screen.display[2], session.text()
             capture("steps")
