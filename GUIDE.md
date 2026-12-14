@@ -231,7 +231,9 @@ closed. Existing Vim-style `gt` / `gT` navigation and `:tabnew`, `:tabnext`,
 | Reviewed project-wide search & replace (toggle matches, `R` applies, `U` undoes) | `,sr` / `:far`; `,sw` for the word under cursor |
 | Run nearest test / file / suite / last (failures → quickfix, ✓/✗ gutter marks) | `,Tn` / `,Tf` / `,Ts` / `,Tl` (or `:test …`) |
 | Convert current output to quickfix | **Ctrl-Q** |
-| Open quickfix / next / previous | `,cq` / `:cn` / `:cp` |
+| Quickfix window (toggle) / next / previous | `,cq` (or `:copen` / `:cclose`) / `:cn` / `:cp` |
+| Quickfix window on the right / top / move it | `:vert copen [N]` / `:topleft copen [N]` / `Ctrl-W H` `J` `K` `L` in it |
+| Quickfix full-screen (filter, preview, multi-select) | `F` in the quickfix window |
 | List keymaps / search | `?` shows keys; `/`, `g?`, `n`, `N` search; `,f.` resumes the last search |
 | Marks / jumplist | `ma`, `'a`, `` `a `` / Ctrl-O, Ctrl-I |
 | Diagnostics / next / previous | `,ld` / `]d` / `[d` |

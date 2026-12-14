@@ -129,6 +129,11 @@ pub fn handle(ed: &mut Editor, key: Key) {
         crate::review_toc::handle_key(ed, key);
         return;
     }
+    // So does the quickfix window (`:copen`), over the quickfix list.
+    if ed.active_quickfix_window() && !outline_leader {
+        crate::quickfix_pane::handle_key(ed, key);
+        return;
+    }
 
     // Once a multi-key sequence is already in flight (e.g. `g` of `gt` was
     // just pressed), every subsequent key must reach `handle_awaiting`
