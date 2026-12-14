@@ -564,6 +564,9 @@ impl Editor {
         if self.windows.is_empty() {
             return;
         }
+        if index != self.active_window {
+            self.prev_window = Some(self.active_window);
+        }
         self.store_window();
         self.load_pane(index);
     }
@@ -596,9 +599,6 @@ impl Editor {
         if self.windows.is_empty() {
             return;
         }
-        if index != self.active_window {
-            self.prev_window = Some(self.active_window);
-        }
         self.focus_pane_buffer(index);
         self.close_completion();
         self.enter_normal();
@@ -617,73 +617,77 @@ impl Editor {
                 .enumerate()
                 .all(|(i, w)| i == self.active_window || sidebar(w))
     }
+    /// Closes the active pane (shutting down a terminal it hosts) and
+    /// focuses the pane it was entered from -- see `remove_active_pane`.
     pub fn close_window(&mut self) {
-        if self.windows.len() > 1 {
-            if let Some(id) = self.windows[self.active_window].terminal {
-                self.shutdown_terminal(id);
-            }
-            self.window_layout = self
-                .window_layout
-                .take()
-                .and_then(|l| l.remove(self.active_window));
-            self.windows.remove(self.active_window);
-            self.active_window = self.active_window.min(self.windows.len() - 1);
-            let w = self.windows[self.active_window].clone();
-            if let Some(i) = self.buffers.iter().position(|b| b.id == w.buffer) {
-                self.cur = i;
-                self.set_cursor(w.cursor.0, w.cursor.1);
-            }
-            if self.windows.len() == 1 {
-                self.active_window = 0;
-                let w = &self.windows[0];
-                if w.terminal.is_some() || w.file_tree || w.outline || w.review_toc || w.quickfix {
-                    // A lone terminal / file-tree / outline pane can't be shown
-                    // by the implicit single-window (buffer-only) state, so keep
-                    // it as an explicit one-leaf layout instead of dropping it.
-                    self.window_layout = Some(Layout::Leaf(0));
-                } else {
-                    self.windows.clear();
-                    self.window_layout = None;
-                }
-            }
+        self.remove_active_pane(true);
+    }
+    /// Closes (or, with `kill == false`, detaches without killing a
+    /// terminal it hosts, for an agent session's toggle) pane `idx` while
+    /// keeping focus on the pane the user is in, when that is another
+    /// one. For code that closes a pane by index rather than because the
+    /// user closed the pane they are in.
+    pub fn close_pane(&mut self, idx: usize, kill: bool) {
+        if idx >= self.windows.len() {
+            return;
+        }
+        if idx == self.active_window {
+            self.remove_active_pane(kill);
+            return;
+        }
+        self.store_window();
+        let keep = shift_after_removal(self.active_window, idx);
+        let prev = self.prev_window.and_then(|p| shift_after_removal(p, idx));
+        self.active_window = idx;
+        self.remove_active_pane(kill);
+        if let Some(keep) = keep.filter(|&k| k < self.windows.len()) {
+            self.load_pane(keep);
+            self.prev_window = prev.filter(|&p| p != keep && p < self.windows.len());
         }
     }
-    /// The detach half of an agent session's toggle (`,gc`/`:claude`
-    /// etc.): removes the active window's pane exactly like
-    /// `close_window`, but never kills a terminal it hosts -- the
-    /// terminal keeps running in `self.terminals`, just no longer
-    /// referenced by any window in this tab, until something (the same
-    /// toggle, or `:agents`) reattaches it. A no-op with just one
-    /// window/pane, same as `close_window`'s own refusal to close the
-    /// last one.
-    pub fn detach_window(&mut self) {
-        if self.windows.len() > 1 {
-            self.window_layout = self
-                .window_layout
-                .take()
-                .and_then(|l| l.remove(self.active_window));
-            self.windows.remove(self.active_window);
-            self.active_window = self.active_window.min(self.windows.len() - 1);
-            let w = self.windows[self.active_window].clone();
-            if let Some(i) = self.buffers.iter().position(|b| b.id == w.buffer) {
-                self.cur = i;
-                self.set_cursor(w.cursor.0, w.cursor.1);
-            }
-            if self.windows.len() == 1 {
-                self.active_window = 0;
-                let w = &self.windows[0];
-                if w.terminal.is_some() || w.file_tree || w.outline || w.review_toc {
-                    // A lone terminal / file-tree / outline pane can't be shown
-                    // by the implicit single-window (buffer-only) state, so keep
-                    // it as an explicit one-leaf layout instead of dropping it.
-                    self.window_layout = Some(Layout::Leaf(0));
-                } else {
-                    self.windows.clear();
-                    self.window_layout = None;
-                }
+    /// Removes the active pane and focuses, in order of preference: the
+    /// pane focused before it (`Ctrl-W p`), unless that is a sidebar (file
+    /// tree, outline, review contents, quickfix); the pane that takes over its index;
+    /// any non-sidebar pane; the pane at its index anyway. So closing the
+    /// outline goes back to the buffer it was opened from even with the
+    /// file tree open, instead of to whichever pane shifts into its slot.
+    fn remove_active_pane(&mut self, kill: bool) {
+        if self.windows.len() <= 1 {
+            return;
+        }
+        let closed = self.active_window;
+        if kill {
+            if let Some(id) = self.windows[closed].terminal {
+                self.shutdown_terminal(id);
             }
         }
-        self.enter_normal();
+        self.window_layout = self.window_layout.take().and_then(|l| l.remove(closed));
+        self.windows.remove(closed);
+        let len = self.windows.len();
+        let usable = |i: &usize| *i < len && !is_sidebar(&self.windows[*i]);
+        let fallback = closed.min(len - 1);
+        let target = self
+            .prev_window
+            .and_then(|p| shift_after_removal(p, closed))
+            .filter(usable)
+            .or(Some(fallback).filter(usable))
+            .or_else(|| (0..len).find(usable))
+            .unwrap_or(fallback);
+        self.prev_window = None;
+        self.load_pane(target);
+        if self.windows.len() == 1 {
+            self.active_window = 0;
+            let w = &self.windows[0];
+            if w.terminal.is_some() || w.file_tree || w.outline || w.review_toc || w.quickfix {
+                // A lone terminal / file-tree / outline pane can't be shown
+                // by the implicit single-window (buffer-only) state, so keep
+                // it as an explicit one-leaf layout instead of dropping it.
+                self.window_layout = Some(Layout::Leaf(0));
+            } else {
+                self.windows.clear();
+                self.window_layout = None;
+            }
+        }
     }
     pub(crate) fn capture_tab(&self) -> Tab {
         Tab {
@@ -1152,5 +1156,21 @@ impl Editor {
             Some(layout) => layout.set_divider(path, r, x, y),
             None => false,
         }
+    }
+}
+
+/// A pane that sits beside the editing panes (file tree, outline, review
+/// contents, quickfix) rather than being one the user works in.
+fn is_sidebar(w: &Window) -> bool {
+    w.file_tree || w.outline || w.review_toc || w.quickfix
+}
+
+/// Where pane index `i` ends up once pane `removed` is taken out: `None`
+/// for the removed pane itself.
+fn shift_after_removal(i: usize, removed: usize) -> Option<usize> {
+    match i.cmp(&removed) {
+        std::cmp::Ordering::Less => Some(i),
+        std::cmp::Ordering::Equal => None,
+        std::cmp::Ordering::Greater => Some(i - 1),
     }
 }

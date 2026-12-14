@@ -15684,3 +15684,100 @@ fn a_press_outside_the_floating_terminal_still_reaches_the_buffer() {
     assert_ne!(plain.cursor(), (0, 0), "the press moves the cursor");
     assert_eq!(e.cursor(), plain.cursor());
 }
+
+#[test]
+fn closing_the_outline_returns_focus_to_the_buffer_not_the_file_tree() {
+    let root = temp();
+    let file = root.join("a.rs");
+    std::fs::write(&file, "fn main() {}\n").unwrap();
+    let mut e = editor("");
+    e.screen_rows = 24;
+    e.screen_cols = 120;
+    e.project_root = root.clone();
+    e.open_file(file.clone()).unwrap();
+    // Open the tree (it takes focus), then go back to the buffer.
+    e.toggle_file_tree();
+    assert!(e.active_file_tree());
+    let buffer_pane = e.windows.iter().position(|w| !w.file_tree).unwrap();
+    e.focus_window(buffer_pane);
+    assert!(!e.active_file_tree());
+    // Open the outline from the buffer, then close it.
+    e.toggle_outline();
+    assert!(e.active_outline());
+    e.toggle_outline();
+    assert!(!e.active_outline());
+    assert!(
+        !e.active_file_tree(),
+        "closing the outline must return to the buffer it was opened from, not the tree"
+    );
+    assert_eq!(e.buf().path.as_ref(), Some(&file));
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn outline_jump_lands_in_the_split_the_outline_was_opened_from() {
+    let root = temp();
+    let a = root.join("a.rs");
+    let b = root.join("b.rs");
+    std::fs::write(&a, "fn a() {}\n").unwrap();
+    std::fs::write(&b, "fn b() {}\n\nfn c() {}\n").unwrap();
+    let mut e = editor("");
+    e.screen_rows = 24;
+    e.screen_cols = 160;
+    e.project_root = root.clone();
+    e.open_file(a.clone()).unwrap();
+    e.toggle_file_tree();
+    // Panes: [a, tree]; split a and open b there: [a, tree, b].
+    e.focus_window(0);
+    e.split_window(true, false);
+    e.open_file(b.clone()).unwrap();
+    let b_pane = e.active_window;
+    e.toggle_outline();
+    assert!(e.active_outline());
+    let o = e.outline.as_mut().unwrap();
+    o.nodes = vec![crate::outline::SymbolNode {
+        name: "c".into(),
+        kind: "fn",
+        line: 2,
+        col: 0,
+        depth: 0,
+        end_line: 2,
+    }];
+    o.cursor = 0;
+    crate::outline::handle_key(&mut e, Key::Enter);
+    assert_eq!(
+        e.active_window, b_pane,
+        "the jump goes to b's split, not a's"
+    );
+    assert_eq!(e.buf().path.as_ref(), Some(&b));
+    assert_eq!(e.cursor().0, 2);
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn close_returns_to_the_pane_it_was_entered_from() {
+    let mut e = editor("one\n");
+    e.screen_rows = 24;
+    e.screen_cols = 160;
+    // [0, 1, 2]: three splits; go 0 -> 2 and close 2.
+    e.split_window(true, false);
+    e.split_window(true, false);
+    e.focus_window(0);
+    e.focus_window(2);
+    e.close_window();
+    assert_eq!(e.active_window, 0, "Ctrl-W c goes back where we came from");
+    assert_eq!(e.windows.len(), 2);
+}
+
+#[test]
+fn close_pane_keeps_focus_on_the_users_pane() {
+    let mut e = editor("one\n");
+    e.screen_rows = 24;
+    e.screen_cols = 160;
+    e.split_window(true, false);
+    e.split_window(true, false);
+    // In pane 2; close pane 0 out from under it.
+    e.close_pane(0, true);
+    assert_eq!(e.windows.len(), 2);
+    assert_eq!(e.active_window, 1, "still in the same pane, now at index 1");
+}
