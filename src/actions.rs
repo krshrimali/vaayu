@@ -392,9 +392,9 @@ pub static ACTIONS: &[Action] = &[
     },
     Action {
         id: "quickfix.open",
-        title: "Open quickfix",
+        title: "Toggle the quickfix window (:copen / :cclose)",
         keys: "cq",
-        handler: |ed| ed.open_quickfix(),
+        handler: |ed| ed.toggle_quickfix_window(),
     },
     Action {
         id: "lsp.diagnostics",

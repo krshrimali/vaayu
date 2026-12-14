@@ -1,23 +1,30 @@
 //! The text behind `--help`. Kept to 80 columns; a test holds it to the flags
-//! that `web::Options::parse` really accepts.
+//! that `web::Options::parse` really accepts. Also how the one positional
+//! argument is read: a file to open or a directory to work in.
+use anyhow::Context;
+use std::path::{Path, PathBuf};
+
 pub const HELP: &str = "\
 Vaayu - a modal code editor with Vim-style editing, language servers and project
 tools, in your terminal or a browser tab.
 
 USAGE
-  vaayu [FILE]                    Edit in this terminal
-  vaayu --web [OPTIONS] [FILE]    Edit in a browser tab
+  vaayu [FILE | DIR]              Edit in this terminal
+  vaayu --web [OPTIONS] [FILE | DIR]
+                                  Edit in a browser tab
   vaayu --help | --version
 
   `vy` is the same program under a shorter name.
 
 ARGUMENTS
   FILE    The file to open. A path that doesn't exist yet opens as a new file
-          and is created when you save. Only one file is opened, and it can't
-          be a directory.
+          and is created when you save. Only one file is opened.
+  DIR     A directory to work in, such as . or an absolute path. Vaayu changes
+          into it, makes it the project and opens the file tree there.
 
   The current directory is the project, wherever FILE is, so start Vaayu from
-  the project you want to work in. Without FILE you get an empty buffer.
+  the project you want to work in, or name it as DIR. Without either you get
+  an empty buffer.
 
 OPTIONS
   -h, --help       Print this help and exit
@@ -83,6 +90,8 @@ OPTIONAL TOOLS
 EXAMPLES
   vaayu src/main.rs
       Edit a file in this terminal.
+  vaayu ~/code/project
+      Work on that project, starting in its file tree.
   vaayu --web
       Open the current project in a browser tab.
   vaayu --web --no-open --port 7420
@@ -96,9 +105,41 @@ MORE
   https://github.com/krshrimali/vaayu
 ";
 
+/// What the command-line argument asks Vaayu to start on.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Start {
+    /// No argument: an empty buffer in the current directory.
+    Empty,
+    /// A file to open, existing or not.
+    File(PathBuf),
+    /// A directory: it becomes the working directory and the project.
+    Dir(PathBuf),
+}
+
+impl Start {
+    pub fn from_arg(arg: Option<&str>) -> Start {
+        match arg {
+            None => Start::Empty,
+            Some(a) if Path::new(a).is_dir() => Start::Dir(PathBuf::from(a)),
+            Some(a) => Start::File(PathBuf::from(a)),
+        }
+    }
+
+    /// Makes a `Dir` the process's working directory, so everything that
+    /// reads it on startup (the project root, reviews, shada, the web
+    /// session, language servers) sees the directory that was named.
+    pub fn enter(&self) -> anyhow::Result<()> {
+        if let Start::Dir(dir) = self {
+            std::env::set_current_dir(dir)
+                .with_context(|| format!("can't open directory {}", dir.display()))?;
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::HELP;
+    use super::{Start, HELP};
     use crate::web::Options;
 
     #[test]
@@ -129,5 +170,35 @@ mod tests {
                 || args.iter().any(|(name, _)| *name == flag);
             assert!(known, "{flag} is documented but not handled");
         }
+    }
+
+    #[test]
+    fn start_reads_files_and_directories() {
+        let dir = std::env::temp_dir().join(format!("vaayu-start-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.rs");
+        std::fs::write(&file, "").unwrap();
+        let missing = dir.join("new.rs");
+        let s = |p: &std::path::Path| p.to_str().unwrap().to_string();
+        assert_eq!(Start::from_arg(None), Start::Empty);
+        assert_eq!(Start::from_arg(Some(&s(&dir))), Start::Dir(dir.clone()));
+        assert_eq!(Start::from_arg(Some(".")), Start::Dir(".".into()));
+        assert_eq!(Start::from_arg(Some(&s(&file))), Start::File(file.clone()));
+        // A path that doesn't exist yet is a new file, as before.
+        assert_eq!(
+            Start::from_arg(Some(&s(&missing))),
+            Start::File(missing.clone())
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn entering_a_missing_directory_names_it() {
+        let gone = std::env::temp_dir().join("vaayu-start-no-such-dir");
+        let err = Start::Dir(gone.clone()).enter().unwrap_err();
+        assert!(format!("{err:#}").contains(&gone.display().to_string()));
+        // Files and no argument leave the working directory alone.
+        assert!(Start::Empty.enter().is_ok());
+        assert!(Start::File("x.rs".into()).enter().is_ok());
     }
 }

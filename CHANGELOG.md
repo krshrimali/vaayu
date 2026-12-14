@@ -6,6 +6,18 @@ Every one-line input field now has the Vim grammar a buffer has: the `:`/`/`/`?`
 
 Behavior changes: Esc on `:`/`/`/`?` no longer cancels at once; it goes to the line's Normal mode, and a second Esc (or Ctrl-C, which is new) cancels. `cmdline_esc_normal = false` (or `:set nocmdline_esc_normal`) restores Vim's single-Esc cancel. In the file tree filter, the first Esc likewise only leaves typing; the second clears the filter. In the picker and Results query, `y` is now the yank operator (`yy`, `yiw`, `"+yy`) into the registers, instead of always copying the whole query to `+`. On `:`/`/` in Normal mode, `j`/`k` walk history. See [tests/pty_input_vim.py](tests/pty_input_vim.py).
 
+## Closing a pane returns to the pane you came from — 2026-12-14
+
+Closing the outline (`q`/`Esc`/`,lo`) with the file tree open focused the tree instead of the buffer the outline was opened from: `close_window` focused whichever pane shifted into the closed one's index, and the outline is always last, after the tree. Closing any pane (`:q`, `:close`, `Ctrl-W c`, a Markdown preview's `q`, a terminal, an agent's detach) now goes back to the pane it was entered from (`Ctrl-W p`) unless that is a sidebar (file tree, outline, review contents, quickfix), then to the pane that takes its slot, then to any non-sidebar pane. A mouse click now also sets the `Ctrl-W p` pane. Jumping to a symbol from the outline lands in the split it was opened from rather than the first non-outline pane, and toggling an agent session off, or switching projects with the tree open, keeps focus on the pane you are in. See [src/windows.rs](src/windows.rs) and [src/outline.rs](src/outline.rs).
+
+## Open a directory from the command line — 2026-12-14
+
+`vy .`, `vy /abs/project` and `vy rel/dir` failed with "Is a directory (os error 21)". A directory argument now becomes the project: Vaayu changes into it before the editor starts, so the project root, reviews, shada, the `--web` session and language servers all start from it, and the file tree opens there. `:e DIR` (and `:tabe`, `:split` and the other commands that open a file) now says the path is a directory instead of showing the OS error. See [src/cli.rs](src/cli.rs), [src/main.rs](src/main.rs) and [tests/pty_open_directory.py](tests/pty_open_directory.py).
+
+## Quickfix window — 2026-12-14
+
+`:copen` now opens the quickfix list in a split window docked at an edge of the screen, as in Vim, instead of the full-screen list. It opens at the bottom, ten rows tall, and takes focus. `:copen N` sets the height, `:vert copen [N]` puts it on the right, and `:topleft`/`:botright` (or `:aboveleft`/`:belowright`) pick the side. While it is focused, `Ctrl-W H`/`J`/`K`/`L` move it to an edge and keep its size, and a bare `:copen` reopens it where it was. `,cq` toggles it, and `:cclose` (or `q`) closes it and returns focus. `:cwindow` opens it only when the list has entries and closes it otherwise.
+
 ## Diagnostic lines, mouse-hover opt-in, and Alt-click jumps — 2026-12-04
 
 A new `diagnostics_virtual_lines` option (default off, `,le` or `:set [no]diagnosticlines`) draws each line's diagnostics as virtual rows underneath it: the rightmost message leads, rails run under the rest, a shared column forks, long messages wrap, and severity colors them. The rows are part of the layout, so scrolling, the cursor, the minimap and clicks all see them, and clicking one jumps to its diagnostic. See [src/diaglines.rs](src/diaglines.rs) and [render](src/render.rs).

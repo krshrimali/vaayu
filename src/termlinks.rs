@@ -849,6 +849,7 @@ impl crate::editor::Editor {
                     && !w.file_tree
                     && !w.outline
                     && !w.review_toc
+                    && !w.quickfix
                     && !w.preview
             })
             .filter_map(|(i, _)| rects.get(i).map(|r| (i, *r)))

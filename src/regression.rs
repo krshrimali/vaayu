@@ -2197,6 +2197,22 @@ fn ex_command_e_force_reloads_the_current_buffer() {
     std::fs::remove_dir_all(root).ok();
 }
 #[test]
+fn opening_a_directory_explains_itself_instead_of_failing_to_read() {
+    let dir = temp();
+    let mut e = editor("");
+    let before = e.buffers.len();
+    let err = e.open_file(dir.clone()).unwrap_err().to_string();
+    assert!(err.contains("is a directory"), "{err}");
+    assert!(!err.contains("os error"), "{err}");
+    assert_eq!(e.buffers.len(), before, "no buffer for a directory");
+    assert!(e.buf().path.is_none());
+    // `:e DIR` goes through `open_file` and shows the same message.
+    let dir_arg = dir.display().to_string();
+    crate::command::run_ex(&mut e, &format!("e {dir_arg}"));
+    assert!(e.message.contains("is a directory"), "{}", e.message);
+    std::fs::remove_dir_all(dir).ok();
+}
+#[test]
 fn switch_project_updates_root_and_drops_any_open_file_tree() {
     let root = temp();
     let other = temp();
@@ -15018,6 +15034,153 @@ fn lvimgrep_fills_the_location_list_which_follows_into_other_files() {
     std::fs::remove_dir_all(root).ok();
 }
 
+/// The quickfix window's rect, on an 80x24 screen.
+fn quickfix_rect(e: &Editor) -> crate::windows::Rect {
+    let idx = e.quickfix_window().expect("quickfix window open");
+    e.pane_rects(80, 24)[idx]
+}
+
+#[test]
+fn copen_docks_the_quickfix_window_at_the_bottom_and_enter_opens_in_the_code() {
+    let (root, mut e) = quickfix_fixture();
+    keys(&mut e, ":copen\n");
+    assert_eq!(e.mode, Mode::Normal, "a split, not the full-screen list");
+    assert!(
+        e.active_quickfix_window(),
+        "the window takes focus, as in Vim"
+    );
+    let r = quickfix_rect(&e);
+    assert_eq!((r.x, r.width), (0, 80), "full width");
+    assert_eq!(r.height, 11, "ten entry rows under a header");
+    keys(&mut e, "jj\n");
+    assert!(!e.active_quickfix_window(), "Enter moves to the code");
+    assert!(e.quickfix_window().is_some(), "and keeps the window open");
+    assert_eq!(e.buf().path.as_deref(), Some(root.join("b.txt").as_path()));
+    assert_eq!(e.quickfix.as_ref().unwrap().cursor, 2);
+    // `:cprev` from the code moves the window's current entry too.
+    keys(&mut e, ":cprev\n");
+    assert_eq!(e.quickfix.as_ref().unwrap().cursor, 1);
+    assert_eq!(e.cursor(), (2, 6));
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn vert_copen_and_ctrl_w_move_the_quickfix_window_between_edges() {
+    let (root, mut e) = quickfix_fixture();
+    keys(&mut e, ":vert copen 30\n");
+    let r = quickfix_rect(&e);
+    assert_eq!(
+        (r.x + r.width, r.y, r.width),
+        (80, 0, 30),
+        "a right-hand split"
+    );
+    // Ctrl-W J puts it back at the bottom, keeping its own height.
+    e.feed_key(Key::Ctrl('w'));
+    e.feed_key(Key::Char('J'));
+    let r = quickfix_rect(&e);
+    assert_eq!((r.x, r.width, r.height), (0, 80, 11));
+    e.feed_key(Key::Ctrl('w'));
+    e.feed_key(Key::Char('H'));
+    let r = quickfix_rect(&e);
+    assert_eq!(
+        (r.x, r.width),
+        (0, 30),
+        "the left edge, at the width it had"
+    );
+    keys(&mut e, ":cclose\n:copen\n");
+    let r = quickfix_rect(&e);
+    assert_eq!(
+        (r.x, r.width),
+        (0, 30),
+        "a bare :copen reopens where it was"
+    );
+    keys(&mut e, ":topleft copen 4\n");
+    let r = quickfix_rect(&e);
+    assert_eq!((r.y, r.width, r.height), (0, 80, 5), "the top, four rows");
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn leader_cq_toggles_the_quickfix_window_and_cclose_restores_focus() {
+    let (root, mut e) = quickfix_fixture();
+    keys(&mut e, ",cq");
+    assert!(e.active_quickfix_window());
+    keys(&mut e, ",cq");
+    assert!(e.quickfix_window().is_none());
+    assert_eq!(e.buf().path.as_deref(), Some(root.join("a.txt").as_path()));
+    keys(&mut e, ":copen\n");
+    e.feed_key(Key::Ctrl('w'));
+    e.feed_key(Key::Char('p'));
+    assert!(!e.active_quickfix_window());
+    keys(&mut e, ":cclose\n");
+    assert!(e.quickfix_window().is_none());
+    assert_eq!(e.buf().path.as_deref(), Some(root.join("a.txt").as_path()));
+    // `:cwindow` opens it only with entries, and `q` closes it.
+    keys(&mut e, ":cwindow\n");
+    assert!(e.active_quickfix_window());
+    keys(&mut e, "q");
+    assert!(e.quickfix_window().is_none());
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn quickfix_jumps_typed_in_the_window_open_in_the_code_pane() {
+    let (root, mut e) = quickfix_fixture();
+    keys(&mut e, ":copen\n:cc 3\n");
+    assert!(!e.active_quickfix_window());
+    let qf = e.quickfix_window().unwrap();
+    assert!(e.windows[qf].quickfix, "the window still shows the list");
+    assert_eq!(e.buf().path.as_deref(), Some(root.join("b.txt").as_path()));
+    // `p` opens an entry but stays in the list.
+    keys(&mut e, ":copen\nggp");
+    assert!(e.active_quickfix_window());
+    let edit = e.qf_pane.last_edit;
+    let b = e.windows[edit].buffer;
+    let path = e.buffers.iter().find(|x| x.id == b).unwrap().path.clone();
+    assert_eq!(path.as_deref(), Some(root.join("a.txt").as_path()));
+    assert_eq!(e.windows[edit].cursor, (0, 4));
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn the_quickfix_window_draws_vim_style_rows() {
+    let (root, mut e) = quickfix_fixture();
+    keys(&mut e, ":copen\n");
+    let mut cache = crate::render::FrameCache::new();
+    crate::render::prepare_view(&mut e, 80, 24);
+    let mut out = Vec::new();
+    crate::render::draw(&mut out, &e, 80, 24, &mut cache).unwrap();
+    let text = String::from_utf8_lossy(&out);
+    assert!(text.contains("Quickfix · qf · 1/3"), "{text:?}");
+    assert!(text.contains("a.txt|3 col 7|"), "{text:?}");
+    assert!(text.contains("b.txt|1 col 1|"), "{text:?}");
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn colder_updates_an_open_quickfix_window_instead_of_going_full_screen() {
+    let (root, mut e) = quickfix_fixture();
+    let mut r = crate::results::Results::new(
+        "second",
+        vec![crate::results::Entry::location(
+            root.join("b.txt"),
+            0,
+            0,
+            "foo here",
+        )],
+    );
+    r.quickfix = true;
+    e.set_quickfix_list(r);
+    keys(&mut e, ":copen\n<");
+    assert_eq!(e.mode, Mode::Normal);
+    assert!(e.active_quickfix_window());
+    assert_eq!(e.quickfix.as_ref().unwrap().title, "qf");
+    // `F` still offers the full-screen list.
+    keys(&mut e, "F");
+    assert_eq!(e.mode, Mode::Results);
+    std::fs::remove_dir_all(root).ok();
+}
+
 #[test]
 fn multi_line_messages_show_on_one_line_and_keep_the_full_text() {
     let mut e = editor("");
@@ -15600,4 +15763,101 @@ fn a_press_outside_the_floating_terminal_still_reaches_the_buffer() {
     }
     assert_ne!(plain.cursor(), (0, 0), "the press moves the cursor");
     assert_eq!(e.cursor(), plain.cursor());
+}
+
+#[test]
+fn closing_the_outline_returns_focus_to_the_buffer_not_the_file_tree() {
+    let root = temp();
+    let file = root.join("a.rs");
+    std::fs::write(&file, "fn main() {}\n").unwrap();
+    let mut e = editor("");
+    e.screen_rows = 24;
+    e.screen_cols = 120;
+    e.project_root = root.clone();
+    e.open_file(file.clone()).unwrap();
+    // Open the tree (it takes focus), then go back to the buffer.
+    e.toggle_file_tree();
+    assert!(e.active_file_tree());
+    let buffer_pane = e.windows.iter().position(|w| !w.file_tree).unwrap();
+    e.focus_window(buffer_pane);
+    assert!(!e.active_file_tree());
+    // Open the outline from the buffer, then close it.
+    e.toggle_outline();
+    assert!(e.active_outline());
+    e.toggle_outline();
+    assert!(!e.active_outline());
+    assert!(
+        !e.active_file_tree(),
+        "closing the outline must return to the buffer it was opened from, not the tree"
+    );
+    assert_eq!(e.buf().path.as_ref(), Some(&file));
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn outline_jump_lands_in_the_split_the_outline_was_opened_from() {
+    let root = temp();
+    let a = root.join("a.rs");
+    let b = root.join("b.rs");
+    std::fs::write(&a, "fn a() {}\n").unwrap();
+    std::fs::write(&b, "fn b() {}\n\nfn c() {}\n").unwrap();
+    let mut e = editor("");
+    e.screen_rows = 24;
+    e.screen_cols = 160;
+    e.project_root = root.clone();
+    e.open_file(a.clone()).unwrap();
+    e.toggle_file_tree();
+    // Panes: [a, tree]; split a and open b there: [a, tree, b].
+    e.focus_window(0);
+    e.split_window(true, false);
+    e.open_file(b.clone()).unwrap();
+    let b_pane = e.active_window;
+    e.toggle_outline();
+    assert!(e.active_outline());
+    let o = e.outline.as_mut().unwrap();
+    o.nodes = vec![crate::outline::SymbolNode {
+        name: "c".into(),
+        kind: "fn",
+        line: 2,
+        col: 0,
+        depth: 0,
+        end_line: 2,
+    }];
+    o.cursor = 0;
+    crate::outline::handle_key(&mut e, Key::Enter);
+    assert_eq!(
+        e.active_window, b_pane,
+        "the jump goes to b's split, not a's"
+    );
+    assert_eq!(e.buf().path.as_ref(), Some(&b));
+    assert_eq!(e.cursor().0, 2);
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn close_returns_to_the_pane_it_was_entered_from() {
+    let mut e = editor("one\n");
+    e.screen_rows = 24;
+    e.screen_cols = 160;
+    // [0, 1, 2]: three splits; go 0 -> 2 and close 2.
+    e.split_window(true, false);
+    e.split_window(true, false);
+    e.focus_window(0);
+    e.focus_window(2);
+    e.close_window();
+    assert_eq!(e.active_window, 0, "Ctrl-W c goes back where we came from");
+    assert_eq!(e.windows.len(), 2);
+}
+
+#[test]
+fn close_pane_keeps_focus_on_the_users_pane() {
+    let mut e = editor("one\n");
+    e.screen_rows = 24;
+    e.screen_cols = 160;
+    e.split_window(true, false);
+    e.split_window(true, false);
+    // In pane 2; close pane 0 out from under it.
+    e.close_pane(0, true);
+    assert_eq!(e.windows.len(), 2);
+    assert_eq!(e.active_window, 1, "still in the same pane, now at index 1");
 }
