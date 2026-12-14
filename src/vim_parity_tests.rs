@@ -248,8 +248,9 @@ fn operators_take_search_motions() {
     assert_eq!(text(&e), "bb cc bb\n");
     assert_eq!(text(&at("aa bb aa\n", 0, 0, "d*")), "aa\n");
     assert_eq!(text(&at("a,b,c\n", 0, 0, "f,d;")), "ac\n");
-    // Esc during the search cancels the operator.
-    let mut e = at("aa bb\n", 0, 0, "d/bb<Esc>");
+    // Esc during the search cancels the operator (the first Esc goes to
+    // the search line's Normal sub-mode, the second cancels).
+    let mut e = at("aa bb\n", 0, 0, "d/bb<Esc><Esc>");
     feed(&mut e, "l");
     assert_eq!(text(&e), "aa bb\n");
     assert_eq!(e.cursor(), (0, 1));
@@ -925,8 +926,9 @@ fn visual_search_extends_the_selection_and_stays_visual() {
     assert_eq!(e.mode, Mode::Visual(crate::mode::VisualKind::Line));
     assert_eq!(e.cursor(), (40, 0));
 
-    // Esc on the search line returns to the selection where it was.
-    let e = visual_at_50("vj/line 9<Esc>");
+    // Cancelling the search line (Esc twice: the first goes to its Normal
+    // sub-mode) returns to the selection where it was.
+    let e = visual_at_50("vj/line 9<Esc><Esc>");
     assert_eq!(e.mode, Mode::Visual(crate::mode::VisualKind::Char));
     assert_eq!((e.visual_anchor, e.cursor()), (Some((50, 0)), (51, 0)));
 

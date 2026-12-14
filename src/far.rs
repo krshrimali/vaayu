@@ -603,12 +603,19 @@ pub fn handle(ed: &mut Editor, key: Key) {
             Field::Replace => &mut far.replace,
             Field::Files => &mut far.glob,
         };
-        if let Some(changed) = crate::queryline::handle(text, &mut far.qcursor, key) {
-            if changed {
-                far.schedule(true);
+        let key = match crate::queryline::handle(text, &mut far.qcursor, key, &mut ed.registers) {
+            crate::queryline::Outcome::Done(changed) => {
+                if changed {
+                    far.schedule(true);
+                }
+                return;
             }
-            return;
-        }
+            // `j`/`k` in a field's Normal sub-mode step out to the match
+            // list, as Down/Up do.
+            crate::queryline::Outcome::Pass(Key::Char('j')) => Key::Down,
+            crate::queryline::Outcome::Pass(Key::Char('k')) => Key::Up,
+            crate::queryline::Outcome::Pass(k) => k,
+        };
         match key {
             Key::Tab | Key::BackTab => {
                 let next = if key == Key::Tab {

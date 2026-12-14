@@ -181,7 +181,7 @@ fn search_history_is_separate_from_command_history() {
     keys(&mut e, "/");
     e.feed_key(Key::Up);
     assert_eq!(e.cmdline, "needle");
-    e.feed_key(Key::Esc);
+    e.feed_key(Key::Ctrl('c'));
     keys(&mut e, ":");
     e.feed_key(Key::Up);
     assert_eq!(e.cmdline, "set wrap");
@@ -3592,8 +3592,8 @@ fn bracketed_paste_in_command_mode_goes_to_the_command_line() {
     // The buffer is untouched and stays clean.
     assert_eq!(e.buf().rope.to_string(), "hello world\n");
     assert!(!e.buf().is_modified());
-    // A search prompt behaves the same way.
-    keys(&mut e, "\x1b/");
+    // A search prompt behaves the same way (Esc Esc cancels the `:` line).
+    keys(&mut e, "\x1b\x1b/");
     e.insert_paste("needle");
     assert_eq!(e.cmdline, "needle");
     assert_eq!(e.buf().rope.to_string(), "hello world\n");
@@ -4208,6 +4208,11 @@ fn inccommand_highlights_substitute_pattern_for_ranges_and_delimiters() {
         }
         assert_eq!(e.incsearch.as_deref(), Some("foo"), "cmd {cmd}");
         e.feed_key(Key::Esc);
+        assert!(
+            e.incsearch.is_some(),
+            "the first Esc only enters Normal sub-mode for {cmd}"
+        );
+        e.feed_key(Key::Esc);
         assert!(e.incsearch.is_none(), "Esc clears the preview for {cmd}");
     }
 }
@@ -4298,6 +4303,7 @@ fn incsearch_previews_first_match_and_esc_restores() {
     }
     assert_eq!(e.cursor().0, 2, "incsearch should preview the match line");
     assert_eq!(e.incsearch.as_deref(), Some("gamma"));
+    e.feed_key(Key::Esc);
     e.feed_key(Key::Esc);
     assert_eq!(e.cursor(), (0, 0), "Esc restores the origin");
     assert!(e.incsearch.is_none());
@@ -6167,8 +6173,8 @@ fn inccommand_previews_substitution_live_then_clears() {
     );
     // ...but the buffer itself is untouched while previewing.
     assert_eq!(e.buf().rope.to_string(), "foo one\nfoo two\nbar three\n");
-    // Esc cancels: preview clears, buffer still unchanged.
-    keys(&mut e, "\x1b");
+    // Esc Esc cancels: preview clears, buffer still unchanged.
+    keys(&mut e, "\x1b\x1b");
     assert!(e.sub_preview.is_empty(), "Esc clears the preview");
     assert_eq!(e.buf().rope.to_string(), "foo one\nfoo two\nbar three\n");
     // Submitting the same command applies it for real and clears the preview.
@@ -6412,11 +6418,11 @@ fn colorscheme_tab_completes_scheme_names() {
     assert_eq!(e.cmdline, "colorscheme gruvbox");
     e.feed_key(Key::Tab);
     assert_eq!(e.cmdline, "colorscheme gruvbox-light");
-    e.feed_key(Key::Esc);
+    e.feed_key(Key::Ctrl('c'));
     keys(&mut e, ":colo tokyonight-");
     e.feed_key(Key::Tab);
     assert_eq!(e.cmdline, "colo tokyonight-day");
-    e.feed_key(Key::Esc);
+    e.feed_key(Key::Ctrl('c'));
     keys(&mut e, ":colorscheme github-");
     e.feed_key(Key::Tab);
     assert_eq!(e.cmdline, "colorscheme github-dark");
@@ -11793,16 +11799,21 @@ fn file_picker_ctrl_w_and_ctrl_u_edit_the_query_without_leaving_insert() {
 }
 
 #[test]
-fn file_picker_y_in_normal_sub_mode_yanks_the_query_to_the_clipboard_register() {
+fn file_picker_yank_in_normal_sub_mode_fills_registers() {
     let mut e = editor("");
     e.all_files = vec!["foo.rs".into()];
     e.open_picker();
     keys(&mut e, "foo");
     e.feed_key(Key::Esc); // -> query-normal sub-mode
-    e.feed_key(Key::Char('y'));
+    keys(&mut e, "\"+yy");
     assert_eq!(
         e.registers.get(Some('+')).map(|r| r.text.clone()),
-        Some("foo".to_string())
+        Some("foo\n".to_string())
+    );
+    keys(&mut e, "0yl");
+    assert_eq!(
+        e.registers.get(None).map(|r| r.text.clone()),
+        Some("f".to_string())
     );
     assert!(e.file_picker.is_some(), "yanking must not close the picker");
     assert_eq!(e.file_picker.as_ref().unwrap().query, "foo");
@@ -11981,15 +11992,84 @@ fn command_line_ctrl_w_and_ctrl_u() {
 }
 
 #[test]
-fn command_line_esc_still_cancels_immediately_unlike_the_picker() {
+fn command_line_esc_goes_to_normal_sub_mode_then_cancels() {
     let mut e = editor("x\n");
     keys(&mut e, ":abc");
     e.feed_key(Key::Esc);
-    assert_eq!(
-        e.cmdline, "",
-        "a single Esc clears and exits -- no Normal sub-mode on the command line"
-    );
+    assert_eq!(e.cmdline, "abc", "the first Esc keeps the line");
+    assert!(matches!(e.mode, Mode::Command(_)));
+    assert!(e.cmdline_qcursor.is_normal());
+    e.feed_key(Key::Esc);
+    assert_eq!(e.cmdline, "");
     assert!(matches!(e.mode, Mode::Normal));
+    // Ctrl-C cancels at once, typing or not.
+    keys(&mut e, ":abc");
+    e.feed_key(Key::Ctrl('c'));
+    assert!(matches!(e.mode, Mode::Normal));
+    // `:set nocmdline_esc_normal` restores Vim's single-Esc cancel.
+    keys(&mut e, ":set nocmdline_esc_normal\n:abc");
+    e.feed_key(Key::Esc);
+    assert_eq!(e.cmdline, "");
+    assert!(matches!(e.mode, Mode::Normal));
+}
+
+#[test]
+fn command_line_normal_sub_mode_edits_with_vim_keys_and_runs() {
+    let mut e = editor("one\n");
+    keys(&mut e, ":s/one/two/");
+    // `0` to the start, `cw` the `s` into `%s`, Enter runs from Normal.
+    keys(&mut e, "\x1b0");
+    keys(&mut e, "cw%s\x1b");
+    assert_eq!(e.cmdline, "%s/one/two/");
+    keys(&mut e, "\n");
+    assert_eq!(e.buf().line_text(0), "two");
+    assert!(matches!(e.mode, Mode::Normal));
+}
+
+#[test]
+fn search_line_normal_sub_mode_keeps_incsearch_live() {
+    let mut e = editor("alpha\nbeta\ngamma\n");
+    e.set_cursor(0, 0);
+    keys(&mut e, "/alpha");
+    assert_eq!(e.incsearch.as_deref(), Some("alpha"));
+    // Change the whole word to `gamma` from Normal sub-mode.
+    keys(&mut e, "\x1bbcwgamma");
+    assert_eq!(e.cmdline, "gamma");
+    assert_eq!(e.incsearch.as_deref(), Some("gamma"));
+    assert_eq!(e.cursor().0, 2, "incsearch follows the edited pattern");
+    keys(&mut e, "\n");
+    assert_eq!(e.cursor(), (2, 0));
+}
+
+#[test]
+fn command_line_j_k_in_normal_sub_mode_walk_history() {
+    let mut e = editor("x\n");
+    keys(&mut e, ":set wrap\n:set number\n:");
+    keys(&mut e, "draft\x1b");
+    keys(&mut e, "k");
+    assert_eq!(e.cmdline, "set number");
+    assert!(
+        e.cmdline_qcursor.is_normal(),
+        "history recall stays in Normal"
+    );
+    keys(&mut e, "k");
+    assert_eq!(e.cmdline, "set wrap");
+    keys(&mut e, "j");
+    assert_eq!(e.cmdline, "set number");
+    // Normal-mode edits still apply to the recalled line.
+    keys(&mut e, "bD");
+    assert_eq!(e.cmdline, "set ");
+    e.feed_key(Key::Ctrl('c'));
+}
+
+#[test]
+fn command_line_ctrl_r_is_redo_in_normal_sub_mode() {
+    let mut e = editor("x\n");
+    keys(&mut e, ":abc def\x1bdbu");
+    assert_eq!(e.cmdline, "abc def");
+    e.feed_key(Key::Ctrl('r'));
+    assert_eq!(e.cmdline, "abc f");
+    e.feed_key(Key::Ctrl('c'));
 }
 
 #[test]
@@ -14795,7 +14875,7 @@ fn cmdline_ctrl_r_inserts_a_register_or_the_word_under_the_cursor() {
         e.cmdline, "from-aa line",
         "a linewise register drops its newline"
     );
-    keys(&mut e, "\x1b");
+    keys(&mut e, "\x1b\x1b");
     keys(&mut e, "w:");
     e.feed_key(Key::Ctrl('r'));
     e.feed_key(Key::Ctrl('w'));

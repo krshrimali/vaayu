@@ -36,12 +36,12 @@ for cols,rows in [(60,14),(100,24),(180,50)]:
             key("\t",.3)
             assert ":registers" in text(), ("Tab should complete the command name\n"+text())
             assert "[registers]" in text(), ("wildmenu should mark the selection\n"+text())
-            key("\x1b",.2)        # cancel command line
+            key("\x03",.2)        # Ctrl-C cancels the command line
             # Path-argument completion: :e al + Tab -> :e alpha.txt.
             key(":e al",.2)
             key("\t",.3)
             assert ":e alpha.txt" in text(), ("Tab should complete the file path\n"+text())
-            key("\x1b",.2)
+            key("\x03",.2)
             key(":qa!\r")
             end=time.monotonic()+3
             while time.monotonic()<end:

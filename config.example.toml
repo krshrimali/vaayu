@@ -19,6 +19,8 @@ wrap = true
 # mark wrapped lines. Only applies when `wrap = true`.
 showbreak = ""
 jk_escape = true
+# Esc on : / ? edits the line in Vim Normal mode; Esc again (or Ctrl-C) cancels.
+cmdline_esc_normal = true
 timeoutlen_ms = 300
 whichkey_delay_ms = 500
 autopairs = true

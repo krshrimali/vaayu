@@ -46,7 +46,9 @@ for cols,rows in [(80,14),(120,24),(180,50)]:
                 ("live preview should show the replacement\n"+text())
             # The affected rows are tinted; the unaffected "keep me" line is not.
             assert row_tinted(0) and row_tinted(1), ("preview rows should be tinted\n"+text())
-            # Esc reverts: the original text is back and the preview is gone.
+            # Esc Esc reverts (the first enters the line's Normal mode): the
+            # original text is back and the preview is gone.
+            key("\x1b",.4)
             key("\x1b",.4)
             assert wait_for(lambda: "ZED" not in text() and "foo one" in text()), \
                 ("Esc should revert the preview\n"+text())

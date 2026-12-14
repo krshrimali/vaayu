@@ -80,7 +80,7 @@ for cols,rows in [(60,12),(100,24),(180,50)]:
             key(":cd sub\t",.3)
             assert ":cd subdir/" in text(), ("Tab should complete the directory\n"+text())
             assert "subfile" not in text(), ("Tab should not offer files for :cd\n"+text())
-            key("\x15\x1b",.2)  # clear the line, leave the command line
+            key("\x15\x03",.2)  # clear the line, Ctrl-C leaves the command line
 
             key(":cd -\r",.3)
             key(":pwd\r",.3)

@@ -2139,7 +2139,19 @@ pub fn draw<W: Write>(
             // query bars' own cursor-column fix.
             let upto: String = message.chars().take(1 + ed.cmdline_qcursor.pos).collect();
             cursor = (clip(&upto, width.saturating_sub(1)).width(), height - 1);
-            bar = true;
+            // A bar while typing; the block of Normal mode once Esc has
+            // moved the line to its Normal/Visual sub-mode.
+            bar = ed.cmdline_qcursor.insert;
+            let prompt: String = message.chars().take(1).collect();
+            field_selection(
+                &mut frame,
+                ed,
+                height - 1,
+                &prompt,
+                &ed.cmdline,
+                &ed.cmdline_qcursor,
+                width,
+            )?;
         } else {
             bar = matches!(ed.mode, Mode::Insert);
         }
@@ -3959,6 +3971,14 @@ pub(crate) fn statusline_label(
         "R-REPLACE"
     } else if ed.insert_oneshot && ed.mode == crate::mode::Mode::Normal {
         "(INSERT)"
+    } else if matches!(ed.mode, Mode::Command(_)) && !ed.cmdline_qcursor.insert {
+        // The command line's own Vim sub-mode (`crate::queryline`).
+        match (ed.mode, ed.cmdline_qcursor.label()) {
+            (Mode::Command(CommandKind::Ex), "NORMAL") => "COMMAND·N",
+            (Mode::Command(CommandKind::Ex), _) => "COMMAND·V",
+            (_, "NORMAL") => "SEARCH·N",
+            _ => "SEARCH·V",
+        }
     } else {
         ed.mode.label()
     };
@@ -4585,6 +4605,59 @@ fn float_border_row(
     }
     Ok(())
 }
+/// Paints a one-line field's Visual selection (`crate::queryline`) over
+/// the row already drawn at `y`: `prefix` is whatever precedes the field's
+/// text on that row (a prompt like `> `), so the highlight lines up with
+/// the characters it covers.
+#[allow(clippy::too_many_arguments)]
+fn field_selection(
+    frame: &mut [Vec<u8>],
+    ed: &Editor,
+    y: usize,
+    prefix: &str,
+    text: &str,
+    qc: &crate::queryline::QueryCursor,
+    width: usize,
+) -> io::Result<()> {
+    let Some((s, e)) = qc.selection(text) else {
+        return Ok(());
+    };
+    // An empty field still shows the cursor cell as selected.
+    let (s, e) = if s >= e { (s, s + 1) } else { (s, e) };
+    let before: String = text.chars().take(s).collect();
+    let x = format!("{prefix}{before}").width();
+    if x >= width {
+        return Ok(());
+    }
+    let mut selected: String = text.chars().skip(s).take(e - s).collect();
+    if selected.is_empty() {
+        selected.push(' ');
+    }
+    let bg = fixed_bg(ed.theme.selection_bg);
+    float_border_row(
+        frame,
+        y,
+        x,
+        &clip(&selected, width - x),
+        contrast_on(bg),
+        bg,
+    )
+}
+
+/// The footer hint for a one-line field in sub-mode `qc`.
+fn field_hint(qc: &crate::queryline::QueryCursor) -> String {
+    if qc.insert {
+        "Esc normal (Vim keys: cw diw f v u . p) · Esc Esc close".to_string()
+    } else if qc.visual.is_some() {
+        format!(
+            "-- {} -- d c y ~ u U r p · o other end · Esc back",
+            qc.label()
+        )
+    } else {
+        "-- NORMAL -- i a insert · v V visual · j k list · Esc close".to_string()
+    }
+}
+
 /// Loads a preview pane's source lines for `path`, memoized in `cache`
 /// across frames -- see `FrameCache::preview_source`'s own doc comment for
 /// why this matters. An open buffer's content is never cached (already
@@ -4805,6 +4878,11 @@ fn draw_results(
         )
     };
     plain_row(frame, 1, 0, width, &prompt, Color::Reset)?;
+    if r.search_input.is_some() {
+        field_selection(frame, ed, 1, "/", &r.query, &r.qcursor, width)?;
+    } else if r.filter_input {
+        field_selection(frame, ed, 1, "Filter: ", &r.filter, &r.qcursor, width)?;
+    }
     let detail_y = 2 + list_rows;
     if detail_rows > 0 {
         // When the file-content preview is on, separate it from the results
@@ -4889,18 +4967,21 @@ fn draw_results(
             }
         }
     }
+    let field_footer;
     let footer = if r.search_input.is_some() && r.live {
-        if r.qcursor.insert {
-            "Esc query-normal (h/w/b move, i/a insert, y yank, u undo) · Ctrl-f fixed-string · ↑↓ history"
-        } else {
-            "Esc close · h/w/b move · y yank · u undo · p paste · Ctrl-f fixed-string"
-        }
+        field_footer = format!(
+            "{} · Ctrl-f fixed-string{}",
+            field_hint(&r.qcursor),
+            if r.qcursor.insert {
+                " · ↑↓ history"
+            } else {
+                ""
+            }
+        );
+        field_footer.as_str()
     } else if r.search_input.is_some() || r.filter_input {
-        if r.qcursor.insert {
-            "Esc query-normal (h/w/b move, i/a insert, y yank, u undo) · Esc Esc close"
-        } else {
-            "Esc close · h/w/b move · y yank · u undo · p paste"
-        }
+        field_footer = field_hint(&r.qcursor);
+        field_footer.as_str()
     } else if r.git_status && r.preview {
         "? keys · q close · p preview off · w wrap · Ctrl-e/y scroll · s/u/D/c/C/r git actions"
     } else if r.git_status {
@@ -5035,6 +5116,7 @@ fn draw_far(
             )?;
         }
         if editing {
+            field_selection(frame, ed, 1 + i, &prefix, text, &far.qcursor, width)?;
             let upto: String = text.chars().take(far.qcursor.pos).collect();
             let x = clip(&format!("{prefix}{upto}"), width.saturating_sub(1)).width();
             cursor = Some((x, 1 + i));
@@ -5201,11 +5283,20 @@ fn draw_far(
         }
     }
     let footer = if far.editing.is_some() {
-        "Tab/S-Tab next/prev field · Enter list · Esc query-normal (Esc Esc list)"
+        if far.qcursor.insert {
+            "Tab/S-Tab next/prev field · Enter list · Esc normal (Vim keys) · Esc Esc list"
+                .to_string()
+        } else {
+            format!(
+                "-- {} -- Tab/S-Tab next/prev field · j k Enter list · Esc list",
+                far.qcursor.label()
+            )
+        }
     } else {
         "q close · Space toggle · a all · s/r/f edit · c case · F literal · R replace · U undo · Enter open"
+            .to_string()
     };
-    plain_row(frame, height - 2, 0, width, footer, ed.theme.bar_bg)?;
+    plain_row(frame, height - 2, 0, width, &footer, ed.theme.bar_bg)?;
     plain_row(frame, height - 1, 0, width, &ed.message, Color::Reset)?;
     Ok(cursor.unwrap_or((0, (5 + far.cursor - first).min(height - 1))))
 }
@@ -5227,6 +5318,7 @@ fn draw_picker(
         &format!("> {}", p.query),
         ed.theme.bar_bg,
     )?;
+    field_selection(frame, ed, 0, "> ", &p.query, &p.qcursor, width)?;
     // Same "don't reserve more list space than there are entries to
     // show" rule `draw_results` applies to its own preview pane -- see
     // its own comment for why.
@@ -5308,7 +5400,14 @@ fn draw_picker(
         0,
         width,
         &format!(
-            "{}/{} files{}{} · Enter open · Tab mark · Ctrl-Q quickfix{} · Ctrl-r preview{} · {}",
+            "{}{}/{} files{}{} · Enter open · Tab mark · Ctrl-Q quickfix{} · Ctrl-r preview{} · {}",
+            // Out of Insert, the sub-mode leads, so a narrow footer that
+            // clips its end still says which keys apply.
+            if p.qcursor.insert {
+                String::new()
+            } else {
+                format!("-- {} -- ", p.qcursor.label())
+            },
             p.matches.len(),
             p.stats.matched,
             if p.marked.is_empty() {
@@ -5327,11 +5426,7 @@ fn draw_picker(
             } else {
                 ""
             },
-            if p.qcursor.insert {
-                "Esc query-normal (h/w/b move, i/a insert, y yank, u undo) · Esc Esc close"
-            } else {
-                "Esc close"
-            },
+            field_hint(&p.qcursor),
         ),
         ed.theme.bar_bg,
     )?;
@@ -5504,6 +5599,8 @@ fn draw_file_tree_pane(
 
     // Header.
     let header = crate::filetree::HEADER_ROWS.min(rect.height);
+    // Screen column where the filter's text starts, for its Visual highlight.
+    let mut filter_x = None;
     if header > 0 {
         if let Some(row) = frame.get_mut(rect.y) {
             let mut segs = Vec::new();
@@ -5533,7 +5630,15 @@ fn draw_file_tree_pane(
                     let mut q = TreeSeg::new(format!("  /{}", tree.filter), Some(ed.theme.warning));
                     q.bold = true;
                     if active && tree.filter_input {
-                        let x = segs.iter().map(TreeSeg::width).sum::<usize>() + q.width();
+                        filter_x = Some(
+                            rect.x + segs.iter().map(TreeSeg::width).sum::<usize>() + "  /".width(),
+                        );
+                        // At the query's own cursor (`crate::queryline`),
+                        // which Normal sub-mode can move off the end.
+                        let upto: String =
+                            tree.filter.chars().take(tree.filter_cursor.pos).collect();
+                        let x = segs.iter().map(TreeSeg::width).sum::<usize>()
+                            + format!("  /{upto}").width();
                         cursor = Some((rect.x + x.min(rect.width.saturating_sub(1)), rect.y));
                     }
                     segs.push(q);
@@ -5574,6 +5679,18 @@ fn draw_file_tree_pane(
             }
             tree_row(row, rect.x, rect.y, rect.width, &segs, None)?;
         }
+    }
+    if let Some(x) = filter_x {
+        let pad = " ".repeat(x);
+        field_selection(
+            frame,
+            ed,
+            rect.y,
+            &pad,
+            &tree.filter,
+            &tree.filter_cursor,
+            rect.x + rect.width,
+        )?;
     }
     let list_y = rect.y + header;
     let list_h = rect.height - header;

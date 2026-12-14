@@ -1,5 +1,11 @@
 # Documentation change coverage
 
+## Vim Normal and Visual mode in every input field — 2026-12-14
+
+Every one-line input field now has the Vim grammar a buffer has: the `:`/`/`/`?` command line, the file picker query, the live-grep query, a Results list's `f` filter, the `:far` fields and the file tree's `/` filter. Each opens in Insert; Esc moves to Normal, with counts, registers (`"a`, `"+`), `h l 0 ^ $ | w b e ge W B E gE f F t T ; ,`, the operators `d c y g~ gu gU` over any motion or text object (`iw aw iW aW`, quotes, `()` `[]` `{}` `<>`), `dd cc yy g~~ guu gUU`, `x X D C s S r ~ p P`, `i a I A gI`, Visual `v`/`V` (with `o`, text objects, `d c y ~ u U r p I A`), `u` / Ctrl-R and `.`. A whole Insert run undoes as one step, and yanks and deletes share registers with buffers. `j k G gg Ctrl-D/U` still move the list, and Enter accepts from either mode. The engine is [src/queryline.rs](src/queryline.rs); the Visual selection is highlighted and the sub-mode is shown in the status line (`COMMAND·N`, `SEARCH·V`) or the footer (`-- NORMAL --`).
+
+Behavior changes: Esc on `:`/`/`/`?` no longer cancels at once; it goes to the line's Normal mode, and a second Esc (or Ctrl-C, which is new) cancels. `cmdline_esc_normal = false` (or `:set nocmdline_esc_normal`) restores Vim's single-Esc cancel. In the file tree filter, the first Esc likewise only leaves typing; the second clears the filter. In the picker and Results query, `y` is now the yank operator (`yy`, `yiw`, `"+yy`) into the registers, instead of always copying the whole query to `+`. On `:`/`/` in Normal mode, `j`/`k` walk history. See [tests/pty_input_vim.py](tests/pty_input_vim.py).
+
 ## Diagnostic lines, mouse-hover opt-in, and Alt-click jumps — 2026-12-04
 
 A new `diagnostics_virtual_lines` option (default off, `,le` or `:set [no]diagnosticlines`) draws each line's diagnostics as virtual rows underneath it: the rightmost message leads, rails run under the rest, a shared column forks, long messages wrap, and severity colors them. The rows are part of the layout, so scrolling, the cursor, the minimap and clicks all see them, and clicking one jumps to its diagnostic. See [src/diaglines.rs](src/diaglines.rs) and [render](src/render.rs).
