@@ -197,7 +197,9 @@ def test_editing(tab, project):
     tab.press("Control+[")
     check("Ctrl-[ is Escape", tab.has("NORMAL"))
     tab.keys("/gamma-not-here")
-    tab.press("Escape")
+    # The first Escape enters the search line's Normal mode; the second
+    # cancels it (cmdline_esc_normal).
+    tab.press("Escape", "Escape")
 
 
 def test_syntax(tab):
