@@ -1,5 +1,9 @@
 # Documentation change coverage
 
+## Closing a pane returns to the pane you came from — 2026-12-14
+
+Closing the outline (`q`/`Esc`/`,lo`) with the file tree open focused the tree instead of the buffer the outline was opened from: `close_window` focused whichever pane shifted into the closed one's index, and the outline is always last, after the tree. Closing any pane (`:q`, `:close`, `Ctrl-W c`, a Markdown preview's `q`, a terminal, an agent's detach) now goes back to the pane it was entered from (`Ctrl-W p`) unless that is a sidebar (file tree, outline, review contents), then to the pane that takes its slot, then to any non-sidebar pane. A mouse click now also sets the `Ctrl-W p` pane. Jumping to a symbol from the outline lands in the split it was opened from rather than the first non-outline pane, and toggling an agent session off, or switching projects with the tree open, keeps focus on the pane you are in. See [src/windows.rs](src/windows.rs) and [src/outline.rs](src/outline.rs).
+
 ## Diagnostic lines, mouse-hover opt-in, and Alt-click jumps — 2026-12-04
 
 A new `diagnostics_virtual_lines` option (default off, `,le` or `:set [no]diagnosticlines`) draws each line's diagnostics as virtual rows underneath it: the rightmost message leads, rails run under the rest, a shared column forks, long messages wrap, and severity colors them. The rows are part of the layout, so scrolling, the cursor, the minimap and clicks all see them, and clicking one jumps to its diagnostic. See [src/diaglines.rs](src/diaglines.rs) and [render](src/render.rs).

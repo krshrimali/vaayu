@@ -944,7 +944,7 @@ impl crate::editor::Editor {
     }
 
     /// Reattaches an already-running, currently pane-less terminal (see
-    /// `detach_window`) into a new split in the current tab -- the same
+    /// `close_pane(idx, false)`) into a new split in the current tab -- the same
     /// spawn-time split/mode-switch shape `open_terminal`/`open_lazygit`
     /// use, minus the spawn itself. Resizes it to the current screen
     /// size on the way back in, in case a resize happened while it was
@@ -994,8 +994,8 @@ impl crate::editor::Editor {
         if let Some(id) = self.current_agent(kind) {
             let name = self.terminal_name(id);
             if let Some(idx) = self.windows.iter().position(|w| w.terminal == Some(id)) {
-                self.active_window = idx;
-                self.detach_window();
+                self.close_pane(idx, false);
+                self.enter_normal();
                 self.set_message(format!("{name} detached (still running)"));
             } else {
                 let vertical = self.place_agent_pane();

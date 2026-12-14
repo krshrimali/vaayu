@@ -120,8 +120,7 @@ impl crate::editor::Editor {
         self.search_job.files_ready = false;
         self.last_picker = None;
         if let Some(idx) = self.windows.iter().position(|w| w.file_tree) {
-            self.active_window = idx;
-            self.close_window();
+            self.close_pane(idx, true);
         }
         self.file_tree = None;
         self.tree_saved = None;

@@ -487,8 +487,20 @@ impl Editor {
         self.set_cursor(saved.0, saved.1);
     }
 
+    /// Jumps to `line`/`col` in the editing pane the outline was entered
+    /// from (`Ctrl-W p`), else the first editing pane -- never the file
+    /// tree or another sidebar.
     fn jump_from_outline(&mut self, line: usize, col: usize) {
-        let Some(other) = self.windows.iter().position(|w| !w.outline) else {
+        let edit = |i: &usize| {
+            self.windows
+                .get(*i)
+                .is_some_and(crate::filetree::is_edit_window)
+        };
+        let Some(other) = self
+            .prev_window
+            .filter(edit)
+            .or_else(|| (0..self.windows.len()).find(edit))
+        else {
             return;
         };
         self.focus_window(other);
