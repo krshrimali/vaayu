@@ -512,10 +512,15 @@ impl Editor {
             _ => None,
         });
         if let Some(id) = terminal_id {
-            if self.floating_terminal_id == Some(id) {
-                self.floating_terminal_id = None;
-            }
-            self.shutdown_terminal(id);
+            // In case the terminal was active --> I don't want to close it.
+            // We can toggle the terminal instead.
+            // self.toggle_terminal_float();
+            self.float = None;
+            self.floating_terminal_id = Some(id);
+            // if self.floating_terminal_id == Some(id) {
+            //     self.floating_terminal_id = None;
+            // }
+            // self.shutdown_terminal(id);
         }
     }
 
