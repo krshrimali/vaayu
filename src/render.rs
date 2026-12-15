@@ -483,12 +483,37 @@ fn ansi_index(color: Color) -> Option<u8> {
     })
 }
 
+/// Whether the terminal vaayu runs in is known to understand SGR 58
+/// (underline color). No form of 58 is safe elsewhere: a terminal without it
+/// reads `58;5;N` as separate parameters and takes the 5 as "slow blink", and
+/// some parsers (pyte, which the PTY tests use) end the sequence at a `:` and
+/// print the rest of `58:5:N` as text. So unknown terminals get a plain
+/// underline. tmux parses 58 itself, so it is safe whatever runs outside it.
+pub(crate) fn terminal_supports_underline_color() -> bool {
+    let var = |name: &str| std::env::var(name).unwrap_or_default();
+    let set = |name: &str| std::env::var_os(name).is_some_and(|v| !v.is_empty());
+    let term = var("TERM");
+    let program = var("TERM_PROGRAM");
+    set("TMUX")
+        || set("KITTY_WINDOW_ID")
+        || set("WEZTERM_PANE")
+        || set("ALACRITTY_WINDOW_ID")
+        || set("GHOSTTY_RESOURCES_DIR")
+        || set("WT_SESSION")
+        // VTE 0.51.2 (GNOME Terminal, Tilix, ...) added underline colors.
+        || var("VTE_VERSION").parse::<u32>().is_ok_and(|v| v >= 5102)
+        || ["WezTerm", "ghostty", "iTerm.app", "vscode", "tmux"]
+            .iter()
+            .any(|p| program.eq_ignore_ascii_case(p))
+        || ["kitty", "foot", "alacritty", "wezterm", "ghostty", "contour", "tmux"]
+            .iter()
+            .any(|t| term.contains(t))
+}
+
 /// Sets the underline color with colon-separated sub-parameters
-/// (`58:5:N`, `58:2::R:G:B`), unlike crossterm's `SetUnderlineColor`, which
-/// writes `58;5;N`. A terminal without underline colors reads the
-/// semicolon form as separate parameters: it skips 58 and takes the 5 as
-/// "slow blink", so every diagnostic and misspelling blinks. Sub-parameters
-/// belong to the 58 they follow, so such a terminal drops them with it.
+/// (`58:5:N`, `58:2::R:G:B`), the ITU T.416 form every terminal in
+/// `terminal_supports_underline_color` accepts, rather than crossterm's
+/// `58;5;N`, whose 5 a terminal that skips 58 would read as blink.
 struct UnderlineColor(Color);
 
 impl crossterm::Command for UnderlineColor {
@@ -3608,11 +3633,10 @@ fn draw_pane(
             // them -- a diagnostic under a search match or a selection
             // still shows both.
             if let Some(underline) = diag_underline {
-                queue!(
-                    dest,
-                    SetAttribute(Attribute::Underlined),
-                    UnderlineColor(underline)
-                )?;
+                queue!(dest, SetAttribute(Attribute::Underlined))?;
+                if ed.underline_color {
+                    queue!(dest, UnderlineColor(underline))?;
+                }
             }
             // A `deprecated` semantic token is struck through (layered on top
             // of any background/underline above); a `readonly` one is italic.
@@ -6934,10 +6958,12 @@ mod tests {
 
     #[test]
     fn underline_color_uses_colon_sub_parameters() {
-        // `58;5;N` would read as "slow blink" (5) on a terminal without
-        // underline colors; the colon form is dropped whole there.
+        // `58;5;N` would read as "slow blink" (5) on a terminal that skips 58.
         assert_eq!(sgr(UnderlineColor(Color::Yellow)), b"\x1b[58:5:11m");
-        assert_eq!(sgr(UnderlineColor(Color::AnsiValue(203))), b"\x1b[58:5:203m");
+        assert_eq!(
+            sgr(UnderlineColor(Color::AnsiValue(203))),
+            b"\x1b[58:5:203m"
+        );
         assert_eq!(
             sgr(UnderlineColor(Color::Rgb { r: 1, g: 2, b: 3 })),
             b"\x1b[58:2::1:2:3m"

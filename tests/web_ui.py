@@ -55,6 +55,12 @@ def write_config(tmp, extra=""):
     )
 
 
+# The parity test compares the two frontends row for row; a language server
+# (the default rust-analyzer for src/main.rs) would add messages that depend
+# on what is installed and on timing, e.g. "Language server exited" on CI.
+NO_RUST_LSP = "[lsp.rust]\nenabled = false\n"
+
+
 def session_env(tmp):
     env = dict(os.environ, XDG_CONFIG_HOME=str(tmp / "cfg"), XDG_DATA_HOME=str(tmp / "data"),
                HOME=str(tmp), SHELL="/bin/sh", TERM="xterm-256color")
@@ -547,7 +553,7 @@ def test_parity(browser, tmp):
     # Each frontend has its own session state from here: a fresh shada each.
     tui_tmp = tmp / "parity-tui"
     tui_tmp.mkdir()
-    write_config(tui_tmp)
+    write_config(tui_tmp, NO_RUST_LSP)
     tui_shots = parity_tui_screen(tui_tmp, project, cols, rows, PARITY_STEPS)
     for index, (web, tui) in enumerate(zip(tab_shots, tui_shots)):
         # The browser's first-run hint is the one intended difference.
@@ -565,7 +571,7 @@ def run_browser(pw, name, root):
     tmp.mkdir()
     parity = tmp / "parity-web"
     parity.mkdir()
-    write_config(parity)
+    write_config(parity, NO_RUST_LSP)
     project = make_project(tmp)
     log = tmp / "lsp.jsonl"
     write_config(tmp, f'[lsp.fixture]\ncmd = ["python3", "{mock_lsp}", "{log}"]\nfiletypes = ["rust"]\n')

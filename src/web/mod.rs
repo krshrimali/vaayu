@@ -111,6 +111,8 @@ impl WebFrontend {
     pub fn start(ed: &mut Editor, options: Options) -> anyhow::Result<Self> {
         crate::display::set_grid(INITIAL_GRID.0, INITIAL_GRID.1);
         ed.set_message(BROWSER_KEYS_HINT);
+        // The page's own SGR parser draws underline colors.
+        ed.underline_color = true;
         if ed.config.mermaid_preview == crate::mermaid::Mode::Auto {
             ed.graphics.borrow_mut().assume_available();
         }
