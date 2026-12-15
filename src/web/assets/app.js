@@ -280,6 +280,8 @@ function sgr(params) {
           value = PALETTE[params[i + 2] & 255];
           i += 2;
         } else if (params[i + 1] === 2) {
+          // The colon form carries a colorspace id first: 38:2:<cs>:R:G:B.
+          if (params.sub && params.sub[i + 1] && params.sub[i + 5]) i++;
           value = ((params[i + 2] & 255) << 16) | ((params[i + 3] & 255) << 8) | (params[i + 4] & 255);
           i += 4;
         } else {
@@ -370,17 +372,23 @@ function applyFrame(text) {
     if (runStart >= 0) { printRun(text, runStart, i); runStart = -1; }
     const kind = text.charCodeAt(i + 1);
     if (kind === 0x5b) { // CSI
-      let j = i + 2, intermediate = "", value = -1;
+      let j = i + 2, intermediate = "", value = -1, afterColon = false;
       const params = [];
+      // params.sub[k]: params[k] followed a ':' (a sub-parameter, as in 58:2::R:G:B).
+      params.sub = [];
       for (; j < n; j++) {
         const c = text.charCodeAt(j);
         if (c >= 0x30 && c <= 0x39) value = (value < 0 ? 0 : value) * 10 + (c - 0x30);
-        else if (c === 0x3b || c === 0x3a) { params.push(value < 0 ? 0 : value); value = -1; }
-        else if (c === 0x3f || c === 0x3e || c === 0x3d || c === 0x3c || (c >= 0x20 && c <= 0x2f)) {
+        else if (c === 0x3b || c === 0x3a) {
+          params.push(value < 0 ? 0 : value);
+          params.sub.push(afterColon);
+          value = -1;
+          afterColon = c === 0x3a;
+        } else if (c === 0x3f || c === 0x3e || c === 0x3d || c === 0x3c || (c >= 0x20 && c <= 0x2f)) {
           intermediate += text[j];
         } else break;
       }
-      if (value >= 0) params.push(value);
+      if (value >= 0 || afterColon) { params.push(value < 0 ? 0 : value); params.sub.push(afterColon); }
       if (j < n) csi(text[j], intermediate, params);
       i = j + 1;
     } else if (kind === 0x5f) { // APC: Kitty graphics

@@ -10,7 +10,6 @@ use crossterm::{
     execute, queue,
     style::{
         Attribute, Color, Print, ResetColor, SetAttribute, SetBackgroundColor, SetForegroundColor,
-        SetUnderlineColor,
     },
     terminal::{Clear, ClearType},
 };
@@ -460,12 +459,10 @@ pub(crate) fn conceal_line_ranges(
     out
 }
 
-/// Resolve an app-owned highlight background to a stable RGB color. The first
-/// sixteen terminal colors are user-remappable, so pairing ANSI white with a
-/// named background cannot guarantee contrast (both may be pale).
-fn fixed_bg(bg: Color) -> Color {
-    let index = match bg {
-        Color::Reset | Color::Rgb { .. } => return bg,
+/// The 256-color palette index of `color`, or `None` for `Reset` and RGB.
+fn ansi_index(color: Color) -> Option<u8> {
+    Some(match color {
+        Color::Reset | Color::Rgb { .. } => return None,
         Color::Black => 0,
         Color::DarkRed => 1,
         Color::DarkGreen => 2,
@@ -483,6 +480,38 @@ fn fixed_bg(bg: Color) -> Color {
         Color::Cyan => 14,
         Color::White => 15,
         Color::AnsiValue(n) => n,
+    })
+}
+
+/// Sets the underline color with colon-separated sub-parameters
+/// (`58:5:N`, `58:2::R:G:B`), unlike crossterm's `SetUnderlineColor`, which
+/// writes `58;5;N`. A terminal without underline colors reads the
+/// semicolon form as separate parameters: it skips 58 and takes the 5 as
+/// "slow blink", so every diagnostic and misspelling blinks. Sub-parameters
+/// belong to the 58 they follow, so such a terminal drops them with it.
+struct UnderlineColor(Color);
+
+impl crossterm::Command for UnderlineColor {
+    fn write_ansi(&self, f: &mut impl std::fmt::Write) -> std::fmt::Result {
+        match (self.0, ansi_index(self.0)) {
+            (Color::Rgb { r, g, b }, _) => write!(f, "\x1b[58:2::{r}:{g}:{b}m"),
+            (_, Some(n)) => write!(f, "\x1b[58:5:{n}m"),
+            _ => f.write_str("\x1b[59m"),
+        }
+    }
+
+    #[cfg(windows)]
+    fn execute_winapi(&self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Resolve an app-owned highlight background to a stable RGB color. The first
+/// sixteen terminal colors are user-remappable, so pairing ANSI white with a
+/// named background cannot guarantee contrast (both may be pale).
+fn fixed_bg(bg: Color) -> Color {
+    let Some(index) = ansi_index(bg) else {
+        return bg;
     };
     let (r, g, b) = match index {
         0..=15 => {
@@ -3582,7 +3611,7 @@ fn draw_pane(
                 queue!(
                     dest,
                     SetAttribute(Attribute::Underlined),
-                    SetUnderlineColor(underline)
+                    UnderlineColor(underline)
                 )?;
             }
             // A `deprecated` semantic token is struck through (layered on top
@@ -6901,6 +6930,19 @@ mod tests {
         let mut rows = vec![Vec::new()];
         plain_row(&mut rows, 0, 0, 5, "hi", bg).unwrap();
         rows.into_iter().next().unwrap()
+    }
+
+    #[test]
+    fn underline_color_uses_colon_sub_parameters() {
+        // `58;5;N` would read as "slow blink" (5) on a terminal without
+        // underline colors; the colon form is dropped whole there.
+        assert_eq!(sgr(UnderlineColor(Color::Yellow)), b"\x1b[58:5:11m");
+        assert_eq!(sgr(UnderlineColor(Color::AnsiValue(203))), b"\x1b[58:5:203m");
+        assert_eq!(
+            sgr(UnderlineColor(Color::Rgb { r: 1, g: 2, b: 3 })),
+            b"\x1b[58:2::1:2:3m"
+        );
+        assert_eq!(sgr(UnderlineColor(Color::Reset)), b"\x1b[59m");
     }
 
     #[test]
