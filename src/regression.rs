@@ -162,16 +162,44 @@ fn command_history_cycles_with_up_down_and_restores_draft() {
     keys(&mut e, ":set wrap\n");
     keys(&mut e, ":set number\n");
     keys(&mut e, ":partial");
-    e.feed_key(Key::Up);
+    // Ctrl-P / Ctrl-N walk every entry, whatever was typed.
+    e.feed_key(Key::Ctrl('p'));
     assert_eq!(e.cmdline, "set number");
-    e.feed_key(Key::Up);
+    e.feed_key(Key::Ctrl('p'));
     assert_eq!(e.cmdline, "set wrap");
-    e.feed_key(Key::Up); // already at the oldest entry: stays put
+    e.feed_key(Key::Ctrl('p')); // already at the oldest entry: stays put
     assert_eq!(e.cmdline, "set wrap");
-    e.feed_key(Key::Down);
+    e.feed_key(Key::Ctrl('n'));
     assert_eq!(e.cmdline, "set number");
-    e.feed_key(Key::Down); // past the newest entry: restores the draft
+    e.feed_key(Key::Ctrl('n')); // past the newest entry: restores the draft
     assert_eq!(e.cmdline, "partial");
+}
+#[test]
+fn command_history_up_down_recall_only_entries_with_the_typed_prefix() {
+    let mut e = editor("a\n");
+    keys(&mut e, ":echo one\n");
+    keys(&mut e, ":set wrap\n");
+    keys(&mut e, ":echo two\n");
+    keys(&mut e, ":ec");
+    e.feed_key(Key::Up);
+    assert_eq!(e.cmdline, "echo two");
+    e.feed_key(Key::Up); // skips `set wrap`
+    assert_eq!(e.cmdline, "echo one");
+    e.feed_key(Key::Up); // nothing older starts with `ec`: stays put
+    assert_eq!(e.cmdline, "echo one");
+    e.feed_key(Key::Down);
+    assert_eq!(e.cmdline, "echo two");
+    e.feed_key(Key::Down);
+    assert_eq!(
+        e.cmdline, "ec",
+        "past the newest match: the typed prefix again"
+    );
+    keys(&mut e, "\x1b\x1b:zz");
+    e.feed_key(Key::Up);
+    assert_eq!(
+        e.cmdline, "zz",
+        "no entry starts with `zz`: the line is kept"
+    );
 }
 #[test]
 fn search_history_is_separate_from_command_history() {
@@ -2166,16 +2194,16 @@ fn buffer_reload_clamps_the_cursor_into_a_shorter_file() {
     std::fs::write(&file, "one\n").unwrap();
     e.buf_mut().reload().unwrap();
 
-    let max_line = e.buf().rope.len_lines().saturating_sub(1);
     assert_eq!(
         e.cursor().0,
-        max_line,
-        "the cursor must clamp into the now-shorter file, not point past its end"
+        0,
+        "the cursor must clamp onto the file's last real line, not the empty \
+         one after its final newline"
     );
-    assert!(
-        max_line <= 1,
-        "sanity check: the reloaded one-line file shouldn't have more \
-         than ropey's usual trailing-newline extra empty line"
+    assert_eq!(
+        e.buf().top_line,
+        0,
+        "the window's top must stay on a real line, or the window draws blank"
     );
     std::fs::remove_dir_all(root).ok();
 }
@@ -15860,4 +15888,131 @@ fn close_pane_keeps_focus_on_the_users_pane() {
     e.close_pane(0, true);
     assert_eq!(e.windows.len(), 2);
     assert_eq!(e.active_window, 1, "still in the same pane, now at index 1");
+}
+
+// --- Bug sweep 2026-12-14 -------------------------------------------------
+
+#[test]
+fn set_accepts_short_names_toggles_queries_and_several_options() {
+    let mut e = editor("a\n");
+    e.config.number = true;
+    keys(&mut e, ":set nonu\n");
+    assert!(!e.config.number, ":set nonu turns line numbers off");
+    keys(&mut e, ":set nu\n");
+    assert!(e.config.number, ":set nu turns them back on");
+    keys(&mut e, ":set nu!\n");
+    assert!(!e.config.number, ":set nu! toggles");
+    keys(&mut e, ":set invnumber\n");
+    assert!(e.config.number, ":set invnumber toggles");
+    keys(&mut e, ":set rnu list\n");
+    assert!(
+        e.config.relativenumber && e.config.list,
+        "several options in one :set"
+    );
+    keys(&mut e, ":set list?\n");
+    assert_eq!(e.message, "list", ":set list? reports the value");
+    keys(&mut e, ":set nolist\n");
+    keys(&mut e, ":set list?\n");
+    assert_eq!(e.message, "nolist");
+    keys(&mut e, ":set ts=3 sw=3\n");
+    assert_eq!((e.buf().tabstop, e.buf().shiftwidth), (3, 3));
+}
+
+#[test]
+fn set_tab_completes_option_names() {
+    let mut e = editor("");
+    keys(&mut e, ":set relat");
+    e.feed_key(Key::Tab);
+    assert_eq!(e.cmdline, "set relativenumber");
+    keys(&mut e, "\x1b\x1b:set nowr");
+    e.feed_key(Key::Tab);
+    assert_eq!(e.cmdline, "set nowrap");
+}
+
+#[test]
+fn tabedit_and_read_tab_complete_file_paths() {
+    let root = temp();
+    std::fs::write(root.join("unique_name.txt"), "x\n").unwrap();
+    let mut e = editor("");
+    // An absolute path, so the test does not depend on the process cwd.
+    let dir = format!("{}/", root.display());
+    for cmd in ["tabe", "tabedit", "r", "vnew", "so"] {
+        keys(&mut e, &format!(":{cmd} {dir}uniq"));
+        e.feed_key(Key::Tab);
+        let line = e.cmdline.clone();
+        keys(&mut e, "\x1b\x1b");
+        assert_eq!(
+            line,
+            format!("{cmd} {dir}unique_name.txt"),
+            ":{cmd} completes paths"
+        );
+    }
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn leaving_normal_mode_hides_an_unfocused_terminal_float_without_killing_it() {
+    let mut e = editor("one\ntwo\n");
+    e.feed_key(Key::Ctrl('\\'));
+    let id = e.floating_terminal_id.unwrap();
+    e.feed_key(Key::Ctrl('w')); // unfocus: the float stays as an overlay
+    assert!(e.float.is_some());
+    keys(&mut e, "i");
+    assert!(e.float.is_none(), "Insert mode takes the float off screen");
+    assert!(
+        e.terminals.iter().any(|p| p.id == id),
+        "but its shell keeps running"
+    );
+    keys(&mut e, "\x1b");
+    e.feed_key(Key::Ctrl('\\'));
+    assert!(matches!(
+        e.float.as_ref().map(|f| &f.body),
+        Some(crate::float::FloatBody::Terminal { terminal_id }) if *terminal_id == id
+    ));
+    // A stray Esc in the buffer hides an unfocused terminal float too.
+    e.feed_key(Key::Ctrl('w'));
+    e.feed_key(Key::Esc);
+    assert!(e.float.is_none());
+    assert!(e.terminals.iter().any(|p| p.id == id));
+    // Esc in the focused float still closes it, shell and all.
+    e.feed_key(Key::Ctrl('\\'));
+    e.feed_key(Key::Esc);
+    assert!(e.terminals.iter().all(|p| p.id != id));
+}
+
+#[test]
+fn insert_ctrl_t_indents_a_blank_line() {
+    let mut e = editor("one\n");
+    e.buf_mut().expandtab = true;
+    e.buf_mut().shiftwidth = 4;
+    keys(&mut e, "o");
+    e.feed_key(Key::Ctrl('t'));
+    keys(&mut e, "z\x1b");
+    assert_eq!(e.buf().rope.to_string(), "one\n    z\n");
+}
+
+#[test]
+fn toursteps_picker_shows_the_anchor_resolved_line() {
+    let root = temp();
+    std::fs::create_dir_all(root.join(".tours")).unwrap();
+    std::fs::write(root.join("f.rs"), "a\nb\nc\nfn target() {}\n").unwrap();
+    // Authored at line 1, but its pattern now sits on line 4.
+    std::fs::write(
+        root.join(".tours/i.tour"),
+        r#"{"title":"I","steps":[{"file":"f.rs","line":1,"pattern":"fn target","description":"one"}]}"#,
+    )
+    .unwrap();
+    let mut e = editor("");
+    e.project_root = root.clone();
+    e.open_file(root.join("f.rs")).unwrap();
+    e.start_tour("i");
+    e.list_tour_steps();
+    let r = e.results.as_ref().unwrap();
+    let text = r.entries[0].display(&root);
+    assert!(text.starts_with("▶ [1] f.rs:4 · "), "{text}");
+    assert_eq!(
+        r.entries[0].line, 3,
+        "the preview opens at the resolved line"
+    );
+    std::fs::remove_dir_all(root).ok();
 }

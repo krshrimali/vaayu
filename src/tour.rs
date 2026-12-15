@@ -682,26 +682,55 @@ impl Editor {
                 tour.title.as_str()
             }
         );
+        // Each step's lines as the step itself will show them: its anchor
+        // (`pattern`) resolved against the file as it is now -- an open
+        // buffer's text, else the disk -- not the authored line, which goes
+        // stale as the code moves.
+        let mut sources: std::collections::HashMap<&str, Option<String>> =
+            std::collections::HashMap::new();
+        for step in &tour.steps {
+            sources.entry(step.file.as_str()).or_insert_with(|| {
+                let path = crate::tour_visuals::project_path(&root, &step.file).ok()?;
+                let path = crate::files::identity(&path);
+                match self.buffers.iter().find(|b| b.path.as_ref() == Some(&path)) {
+                    Some(b) => Some(b.rope.to_string()),
+                    None => std::fs::read_to_string(&path).ok(),
+                }
+            });
+        }
         let entries: Vec<Entry> = tour
             .steps
             .iter()
             .enumerate()
             .map(|(i, s)| {
                 let marker = if i == cur { "▶" } else { " " };
+                let (start, end) = match sources.get(s.file.as_str()).and_then(Option::as_ref) {
+                    Some(text) => {
+                        let lines: Vec<&str> = text.lines().collect();
+                        let r = crate::tour_visuals::resolve_location(&lines, &s.location());
+                        (r.start + 1, r.end + 1)
+                    }
+                    None => (s.line, s.end_line.unwrap_or(s.line)),
+                };
+                // Location first: a long summary is what gets clipped.
+                let range = if end > start {
+                    format!("{start}–{end}")
+                } else {
+                    start.to_string()
+                };
                 let text = format!(
-                    "{marker} [{}] {}  · {}:{}–{}",
+                    "{marker} [{}] {}:{range} · {}",
                     i + 1,
-                    crate::tour_ui::summary(s),
                     s.file,
-                    s.line,
-                    s.end_line.unwrap_or(s.line)
+                    crate::tour_ui::summary(s),
                 );
+                let line = start;
                 // `Entry::location` (not `::text`) so the Results preview
                 // pane (`p`) can show the step's source; `no_path_prefix`
                 // keeps the display text as-is instead of a `path:line:col`
                 // prefix. `.action` still wins on Enter (open_result checks
                 // it before ever touching path/line), same as `hunks()`.
-                let mut e = Entry::location(root.join(&s.file), s.line.saturating_sub(1), 0, text);
+                let mut e = Entry::location(root.join(&s.file), line.saturating_sub(1), 0, text);
                 e.no_path_prefix = true;
                 e.detail = s.description.clone();
                 e.action = Some(serde_json::json!({ "_vaayu_tour_goto": i }));

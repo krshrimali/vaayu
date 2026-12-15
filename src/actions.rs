@@ -92,8 +92,7 @@ fn toggle_relnum(ed: &mut Editor) {
 }
 
 fn reload_config(ed: &mut Editor) {
-    ed.config = crate::config::Config::load();
-    ed.restart_lsp();
+    crate::command::run_ex(ed, "configreload");
 }
 
 fn recent_files(ed: &mut Editor) {

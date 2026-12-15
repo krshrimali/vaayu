@@ -379,35 +379,51 @@ fn parse_editorconfig(text: &str, name: &str) -> Option<Partial> {
 /// vim-sleuth-style heuristic: scan up to 2000 lines, tallying tab- vs
 /// space-indented lines. Tabs winning leaves shiftwidth/tabstop at the
 /// config default (tab display width is a display setting, not something
-/// to guess); spaces winning guesses shiftwidth from the smallest nonzero
-/// leading-space run seen, which is right for consistently-indented files
-/// and a reasonable, deterministic guess otherwise.
+/// to guess); spaces winning guesses shiftwidth from the most common step
+/// by which indentation grows from one line to the next (ties to the
+/// smaller), so a lone oddly-indented line (a continuation aligned under
+/// a bracket, a docstring) does not decide the width of a whole file.
 fn detect(text: &str) -> Option<Partial> {
     let mut tab_lines = 0usize;
-    let mut space_counts: Vec<usize> = Vec::new();
+    let mut space_lines = 0usize;
+    let mut steps: std::collections::BTreeMap<usize, usize> = Default::default();
+    let mut previous = 0usize;
     for line in text.lines().take(2000) {
+        if line.trim().is_empty() {
+            continue;
+        }
         if line.starts_with('\t') {
             tab_lines += 1;
-        } else if line.starts_with(' ') {
-            let n = line.chars().take_while(|c| *c == ' ').count();
-            if n > 0 && line.chars().nth(n).is_some_and(|c| !c.is_whitespace()) {
-                space_counts.push(n);
-            }
+            continue;
         }
+        let n = line.chars().take_while(|c| *c == ' ').count();
+        if n > 0 && line.chars().nth(n).is_some_and(|c| !c.is_whitespace()) {
+            space_lines += 1;
+        }
+        if n > previous {
+            *steps.entry(n - previous).or_default() += 1;
+        }
+        previous = n;
     }
-    if tab_lines == 0 && space_counts.is_empty() {
+    if tab_lines == 0 && space_lines == 0 {
         return None;
     }
-    if tab_lines > space_counts.len() {
+    if tab_lines > space_lines {
         return Some(Partial {
             expandtab: Some(false),
             ..Default::default()
         });
     }
-    let min = *space_counts.iter().min()?;
+    // Most frequent step; `max_by_key` keeps the last of equal counts, so
+    // walk the widths from largest to smallest to prefer the smaller.
+    let step = steps
+        .iter()
+        .rev()
+        .max_by_key(|(_, count)| **count)
+        .map(|(step, _)| *step)?;
     Some(Partial {
         expandtab: Some(true),
-        shiftwidth: Some(min),
+        shiftwidth: Some(step),
         tabstop: None,
     })
 }
@@ -438,6 +454,15 @@ mod tests {
         assert_eq!(s.source, IndentSource::Detected);
         assert!(s.expandtab);
         assert_eq!(s.shiftwidth, 2);
+    }
+
+    #[test]
+    fn one_odd_line_does_not_decide_the_indent_width() {
+        // A hanging two-space continuation in an otherwise four-space file.
+        let text = "def f(a, b):\n    x = call(a,\n      b)\n    if x:\n        y = 2\n    return x\n\ndef g():\n    return 1\n\nclass C:\n    def m(self):\n        pass\n";
+        let s = resolve(None, text, &Config::default());
+        assert_eq!(s.source, IndentSource::Detected);
+        assert_eq!(s.shiftwidth, 4);
     }
 
     #[test]

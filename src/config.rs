@@ -481,26 +481,37 @@ impl Config {
         }
     }
 
-    pub fn load() -> Config {
-        let path = Self::config_path();
-        if let Some(path) = path {
-            if let Ok(text) = std::fs::read_to_string(&path) {
-                match toml::from_str::<Config>(&text) {
-                    Ok(mut cfg) => {
-                        cfg.tabstop = cfg.tabstop.clamp(1, 32);
-                        cfg.shiftwidth = cfg.shiftwidth.clamp(1, 32);
-                        if cfg.leader.chars().count() != 1 {
-                            cfg.leader = ",".into();
-                        }
-                        return cfg;
-                    }
-                    Err(e) => {
-                        eprintln!("vaayu: failed to parse {}: {}", path.display(), e);
-                    }
+    /// The user's config, or why it could not be used: a file that exists
+    /// but does not parse is an error, so callers can say so instead of
+    /// silently running on the defaults. No file at all is the defaults.
+    pub fn load_checked() -> Result<Config, String> {
+        let Some(path) = Self::config_path() else {
+            return Ok(Config::default());
+        };
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            return Ok(Config::default());
+        };
+        match toml::from_str::<Config>(&text) {
+            Ok(mut cfg) => {
+                cfg.tabstop = cfg.tabstop.clamp(1, 32);
+                cfg.shiftwidth = cfg.shiftwidth.clamp(1, 32);
+                if cfg.leader.chars().count() != 1 {
+                    cfg.leader = ",".into();
                 }
+                Ok(cfg)
+            }
+            Err(e) => {
+                let line = e
+                    .span()
+                    .map(|span| text[..span.start.min(text.len())].matches('\n').count() + 1);
+                Err(format!(
+                    "config error in {}{}: {}",
+                    path.display(),
+                    line.map(|l| format!(" line {l}")).unwrap_or_default(),
+                    e.message().trim()
+                ))
             }
         }
-        Config::default()
     }
 
     fn config_path() -> Option<PathBuf> {

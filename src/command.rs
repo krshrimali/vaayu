@@ -98,7 +98,7 @@ pub fn handle(ed: &mut Editor, key: Key) {
     // In Normal sub-mode `j`/`k` step through history, as `Down`/`Up` do,
     // and the recalled line stays in Normal sub-mode.
     if !was_insert && matches!(key, Key::Char('j') | Key::Char('k')) {
-        history_step(ed, kind, key == Key::Char('k'));
+        history_step(ed, kind, key == Key::Char('k'), false);
         ed.cmdline_qcursor.set_normal(&ed.cmdline);
         on_cmdline_changed(ed, kind);
         return;
@@ -142,12 +142,14 @@ pub fn handle(ed: &mut Editor, key: Key) {
                 }
             }
         }
+        // As in Vim: Up/Down recall only entries that start with what was
+        // typed before the first step; Ctrl-P/Ctrl-N walk every entry.
         Key::Up | Key::Ctrl('p') => {
-            history_step(ed, kind, true);
+            history_step(ed, kind, true, key == Key::Up);
             on_cmdline_changed(ed, kind);
         }
         Key::Down | Key::Ctrl('n') => {
-            history_step(ed, kind, false);
+            history_step(ed, kind, false, key == Key::Down);
             on_cmdline_changed(ed, kind);
         }
         _ => {}
@@ -539,6 +541,88 @@ fn substitute_pattern(line: &str) -> Option<String> {
     None
 }
 
+/// A boolean `:set` option that can be toggled (`opt!`, `invopt`) and
+/// queried (`opt?`): canonical name, short names, and its current value.
+type SetBoolean = (&'static str, &'static [&'static str], fn(&Editor) -> bool);
+
+const SET_BOOLEANS: &[SetBoolean] = &[
+    ("number", &["nu"], |ed| ed.config.number),
+    ("relativenumber", &["rnu"], |ed| ed.config.relativenumber),
+    ("wrap", &[], |ed| ed.config.wrap),
+    ("list", &[], |ed| ed.config.list),
+    ("cursorline", &["cul"], |ed| ed.config.cursorline),
+    ("ignorecase", &["ic"], |ed| ed.config.ignorecase),
+    ("smartcase", &["scs"], |ed| ed.config.smartcase),
+    ("smartindent", &["si"], |ed| ed.config.smartindent),
+    ("expandtab", &["et"], |ed| ed.buf().expandtab),
+    ("spell", &[], |ed| ed.config.spell),
+    ("autopairs", &[], |ed| ed.config.autopairs),
+];
+
+fn set_boolean(name: &str) -> Option<&'static SetBoolean> {
+    SET_BOOLEANS
+        .iter()
+        .find(|(long, short, _)| *long == name || short.contains(&name))
+}
+
+/// The `:set` arguments one at a time when the line needs rewriting first
+/// (several options, a short name, a toggle or a query); `None` when it is
+/// already a single canonical option for the `:set` match.
+fn expand_set_options(rest: &str) -> Option<Vec<String>> {
+    let opts: Vec<String> = rest.split_whitespace().map(str::to_string).collect();
+    if opts.len() > 1 {
+        return Some(opts);
+    }
+    let opt = opts.first()?;
+    if opt.contains('=') {
+        return None;
+    }
+    let bare = opt
+        .strip_suffix('!')
+        .or_else(|| opt.strip_suffix('?'))
+        .or_else(|| opt.strip_prefix("inv"))
+        .or_else(|| opt.strip_prefix("no"))
+        .unwrap_or(opt);
+    match set_boolean(bare) {
+        Some((long, _, _)) if opt != long && *opt != format!("no{long}") => Some(opts),
+        _ => None,
+    }
+}
+
+enum SetAction {
+    Run(String),
+    Report(String),
+}
+
+/// What one `:set` argument does: a canonical option to apply, or the
+/// answer to a `?` query.
+fn set_option_action(ed: &Editor, opt: &str) -> SetAction {
+    let toggle = opt.strip_suffix('!').or_else(|| opt.strip_prefix("inv"));
+    let query = opt.strip_suffix('?');
+    let negated = opt.strip_prefix("no");
+    for (bare, kind) in [
+        (toggle, 't'),
+        (query, 'q'),
+        (negated, 'n'),
+        (Some(opt), 's'),
+    ] {
+        let Some((long, _, get)) = bare.and_then(set_boolean) else {
+            continue;
+        };
+        let value = match kind {
+            'q' => {
+                let on = get(ed);
+                return SetAction::Report(format!("{}{long}", if on { "" } else { "no" }));
+            }
+            't' => !get(ed),
+            'n' => false,
+            _ => true,
+        };
+        return SetAction::Run(format!("{}{long}", if value { "" } else { "no" }));
+    }
+    SetAction::Run(opt.to_string())
+}
+
 /// Ex command-line Tab-completion (wildmenu). First Tab computes candidates for
 /// the current token (command name, or a file-path argument for path-taking
 /// commands) and applies the first; subsequent Tab/BackTab cycle.
@@ -577,15 +661,95 @@ fn is_path_command(cmd: &str) -> bool {
             | "edit!"
             | "w"
             | "write"
+            | "w!"
+            | "write!"
             | "sav"
             | "saveas"
             | "tabnew"
+            | "tabe"
+            | "tabedit"
             | "sp"
             | "split"
             | "vsp"
             | "vs"
             | "vsplit"
+            | "new"
+            | "vnew"
+            | "vne"
+            | "r"
+            | "read"
+            | "so"
+            | "source"
+            | "badd"
+            | "bad"
     )
+}
+
+/// `:set` option names offered by Tab (long names; booleans also as `no…`).
+const SET_COMPLETIONS: &[&str] = &[
+    "autopairs",
+    "autoread",
+    "cmdline_esc_normal",
+    "colorcolumn=",
+    "colorswatch",
+    "conceal",
+    "ctrl_a_select_all",
+    "cursorline",
+    "diagnosticlines",
+    "expandtab",
+    "fileformat=",
+    "foldcolumn",
+    "formatonsave",
+    "ghosttext",
+    "globalstatusline",
+    "ignorecase",
+    "largefilekb=",
+    "list",
+    "minimap",
+    "minimapcharacters",
+    "minimapmaxcolumn=",
+    "minimapsections",
+    "minimapsize=",
+    "minimapslider=",
+    "minimapwidth=",
+    "mousehover",
+    "notifications",
+    "number",
+    "persist_messages",
+    "progress",
+    "rainbow",
+    "refactorpreview",
+    "relativenumber",
+    "reviewdim=",
+    "reviewtext=",
+    "scrolloff=",
+    "semantictokens",
+    "shiftwidth=",
+    "smartcase",
+    "smartindent",
+    "spell",
+    "stickyscroll",
+    "tabstop=",
+    "textwidth=",
+    "todohighlight",
+    "transparent",
+    "updatetime=",
+    "watch",
+    "winbar",
+    "wrap",
+];
+
+fn set_candidates(token: &str) -> Vec<String> {
+    let mut v: Vec<String> = SET_COMPLETIONS
+        .iter()
+        .flat_map(|o| {
+            let negated = (!o.ends_with('=')).then(|| format!("no{o}"));
+            std::iter::once(o.to_string()).chain(negated)
+        })
+        .filter(|o| o.starts_with(token))
+        .collect();
+    v.sort();
+    v
 }
 
 fn compute_cmdline_candidates(ed: &Editor) -> Vec<String> {
@@ -608,6 +772,13 @@ fn compute_cmdline_candidates(ed: &Editor) -> Vec<String> {
                 return crate::theme::complete(&line[sp + 1..])
                     .into_iter()
                     .map(|n| format!("{}{n}", &line[..=sp]))
+                    .collect();
+            }
+            if cmd == "set" || cmd == "se" {
+                let sp = line.rfind(' ').unwrap();
+                return set_candidates(&line[sp + 1..])
+                    .into_iter()
+                    .map(|o| format!("{}{o}", &line[..=sp]))
                     .collect();
             }
             if cmd == "test" {
@@ -693,35 +864,41 @@ fn cancel_cmdline(ed: &mut Editor, is_search: bool) {
 /// Ctrl-P/Ctrl-N) in the command line: `older` moves toward earlier
 /// entries, saving the in-progress line on the first press so it can be
 /// restored when cycling back past the newest entry.
-fn history_step(ed: &mut Editor, kind: CommandKind, older: bool) {
-    let len = if kind == CommandKind::Ex {
-        ed.command_history.len()
-    } else {
-        ed.search_history.len()
-    };
-    let next = if older {
-        if len == 0 {
+fn history_step(ed: &mut Editor, kind: CommandKind, older: bool, by_prefix: bool) {
+    if ed.history_browse.is_none() {
+        if !older {
             return;
         }
-        match ed.history_browse {
-            None => {
-                ed.history_draft = ed.cmdline.clone();
-                Some(len - 1)
-            }
-            Some(0) => Some(0),
-            Some(i) => Some(i - 1),
+        ed.history_draft = ed.cmdline.clone();
+    }
+    let history = if kind == CommandKind::Ex {
+        &ed.command_history
+    } else {
+        &ed.search_history
+    };
+    let prefix = if by_prefix {
+        ed.history_draft.as_str()
+    } else {
+        ""
+    };
+    let fits = |i: &usize| history[*i].starts_with(prefix);
+    let next = if older {
+        let below = ed.history_browse.unwrap_or(history.len());
+        match (0..below).rev().find(fits) {
+            Some(i) => Some(i),
+            // Nothing older matches: stay where we are.
+            None => match ed.history_browse {
+                Some(i) => Some(i),
+                None => return,
+            },
         }
     } else {
-        match ed.history_browse {
-            None => return,
-            Some(i) if i + 1 < len => Some(i + 1),
-            Some(_) => None,
-        }
+        let above = ed.history_browse.map_or(history.len(), |i| i + 1);
+        (above..history.len()).find(fits)
     };
     ed.history_browse = next;
     ed.cmdline = match next {
-        Some(i) if kind == CommandKind::Ex => ed.command_history[i].clone(),
-        Some(i) => ed.search_history[i].clone(),
+        Some(i) => history[i].clone(),
         None => std::mem::take(&mut ed.history_draft),
     };
     ed.cmdline_qcursor = crate::queryline::QueryCursor::at_end(&ed.cmdline);
@@ -2570,6 +2747,17 @@ pub fn run_ex(ed: &mut Editor, raw: &str) {
                 run_ex(ed, &format!("set {opt}"));
             }
         }
+        // `:set nu rnu`, `:set nu!`, `:set invlist`, `:set wrap?` and the
+        // short names Vim users type (`nu`, `nonu`) reduce to one canonical
+        // option per `:set` below.
+        "set" if expand_set_options(rest).is_some() => {
+            for opt in expand_set_options(rest).unwrap_or_default() {
+                match set_option_action(ed, &opt) {
+                    SetAction::Run(canonical) => run_ex(ed, &format!("set {canonical}")),
+                    SetAction::Report(message) => ed.set_message(message),
+                }
+            }
+        }
         "set" => match rest.trim() {
             "ctrl_a_select_all" => ed.config.ctrl_a_select_all = true,
             "noctrl_a_select_all" => ed.config.ctrl_a_select_all = false,
@@ -2743,11 +2931,15 @@ pub fn run_ex(ed: &mut Editor, raw: &str) {
                  tabstop=N shiftwidth=N scrolloff=N textwidth=N updatetime=N colorcolumn=N ff={unix,dos,mac}",
             ),
         },
-        "configreload" => {
-            ed.config = crate::config::Config::load();
-            ed.restart_lsp();
-            ed.set_message("Config reloaded");
-        }
+        "configreload" => match crate::config::Config::load_checked() {
+            Ok(config) => {
+                ed.config = config;
+                ed.restart_lsp();
+                ed.set_message("Config reloaded");
+            }
+            // Keep the settings in effect rather than fall back to defaults.
+            Err(e) => ed.set_message(format!("{e} — config not reloaded")),
+        },
         "b" | "buffer" => {
             if let Ok(n) = rest.trim().parse::<usize>() {
                 // Same MRU/alternate bookkeeping as the spaceless `:b3`

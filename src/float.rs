@@ -475,7 +475,7 @@ impl Editor {
         } else {
             title.to_string()
         };
-        self.close_float();
+        self.dismiss_float();
         self.float = Some(Float::peek(title, entries, self.float_anchor()));
     }
 
@@ -489,7 +489,7 @@ impl Editor {
             self.set_message(format!("No {}", title.to_lowercase()));
             return;
         }
-        self.close_float();
+        self.dismiss_float();
         self.float = Some(Float::text(title, lines, self.float_anchor()));
     }
 
@@ -519,6 +519,26 @@ impl Editor {
         }
     }
 
+    /// Takes the float off screen without the user asking to close it (a
+    /// mode change, the cursor moving, another float taking its place). A
+    /// terminal float is only hidden: its shell keeps running, and Ctrl-\
+    /// brings it back with its output. Esc / Ctrl-Q in the focused float
+    /// still close it (`close_float`).
+    pub fn dismiss_float(&mut self) {
+        let terminal_id = self.float.as_ref().and_then(|f| match f.body {
+            FloatBody::Terminal { terminal_id } => Some(terminal_id),
+            _ => None,
+        });
+        match terminal_id {
+            Some(id) => {
+                self.float = None;
+                self.floating_terminal_id = Some(id);
+                self.set_message("Terminal hidden · Ctrl-\\ to reopen");
+            }
+            None => self.close_float(),
+        }
+    }
+
     /// Called after every key: any float closes once Normal mode is left
     /// (a command, Insert, a picker), and an unfocused one is also tied to
     /// where it was opened, closing once the cursor moves or the buffer
@@ -529,7 +549,7 @@ impl Editor {
         };
         if self.mode != crate::mode::Mode::Normal || (!f.focused && self.float_anchor() != f.anchor)
         {
-            self.close_float();
+            self.dismiss_float();
         }
     }
 }

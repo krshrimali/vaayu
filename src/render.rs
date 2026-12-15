@@ -701,7 +701,7 @@ fn layout(
         wrap: ed.config.wrap,
         left: w.left,
         tab: b.tabstop,
-        insert: matches!(ed.mode, Mode::Insert),
+        insert: matches!(ed.mode, Mode::Insert) && w.cursor.0 >= b.line_count(),
         folds: b.folds_stamp(),
         virt: diag_lines_stamp(ed, b),
     };
@@ -717,11 +717,12 @@ fn layout(
     }
     let mut display = Vec::new();
     let diag_lines = diag_lines_by_line(ed, b);
-    let end_line = b.line_count().max(if matches!(ed.mode, Mode::Insert) {
-        b.rope.len_lines()
-    } else {
-        0
-    });
+    // The empty line after a final newline is drawn only while the Insert
+    // cursor is on it (just after Enter at the end of the file); otherwise
+    // Insert mode would number a line that does not exist.
+    let end_line = b
+        .line_count()
+        .max(if key.insert { b.rope.len_lines() } else { 0 });
     'lines: for line in w.top..end_line {
         // Skip lines hidden inside a closed fold (all but the fold's first row).
         if b.line_hidden(line) {

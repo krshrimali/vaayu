@@ -1136,7 +1136,22 @@ impl Editor {
         }
         let (start_col, prefix) = crate::completion::word_prefix(self.buf(), line, col);
         if prefix.is_empty() {
-            self.close_completion();
+            // Just after a server's trigger character (`p.`, `Foo::`):
+            // ask it for members even though no word has been typed yet.
+            if self.completion_trigger_before(line, col) {
+                self.next_request_id += 1;
+                let request_id = self.next_request_id;
+                self.completion = Some(crate::completion::CompletionState {
+                    start: (line, col),
+                    items: Vec::new(),
+                    selected: 0,
+                    request_id,
+                });
+                self.completion_since = Some(Instant::now());
+                self.request_lsp_completion(line, col, request_id);
+            } else {
+                self.close_completion();
+            }
             return;
         }
         if self.word_index.is_none() {
@@ -1171,6 +1186,27 @@ impl Editor {
         if has_lsp {
             self.request_lsp_completion(line, col, request_id);
         }
+    }
+
+    /// Whether the character before `col` is one of the completion trigger
+    /// characters (`completionProvider.triggerCharacters`) of the server
+    /// attached to this buffer.
+    pub(crate) fn completion_trigger_before(&self, line: usize, col: usize) -> bool {
+        let Some(c) = col
+            .checked_sub(1)
+            .and_then(|i| self.buf().line_text(line).chars().nth(i))
+        else {
+            return false;
+        };
+        let trigger = c.to_string();
+        self.clients_for_current()
+            .first()
+            .and_then(|k| self.lsp_clients.get(k))
+            .is_some_and(|client| {
+                client.capabilities["completionProvider"]["triggerCharacters"]
+                    .as_array()
+                    .is_some_and(|t| t.iter().any(|v| v.as_str() == Some(&trigger)))
+            })
     }
 
     pub fn close_completion(&mut self) {
@@ -1584,7 +1620,9 @@ impl Editor {
                     }
                 }
                 Some(_) if key == Key::Esc => {
-                    self.close_float();
+                    // Esc in the buffer is reflex: it hides an unfocused
+                    // terminal float rather than killing its shell.
+                    self.dismiss_float();
                     // In the tree, Esc would also hand focus back to the
                     // editor; closing the preview is all it should do.
                     if self.active_file_tree() {

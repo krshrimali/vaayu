@@ -532,8 +532,10 @@ File tree              ,e opens an explorer sidebar pinned to the left edge
                        just expanded directories (the file picker's
                        background index and scorer), showing hits with
                        their ancestors and the cursor on the best one;
-                       Enter keeps the filter, Esc clears it and keeps the
-                       selected file revealed.
+                       Enter keeps the filter; Esc moves the query to its
+                       Vim Normal mode (j/k still move the tree) and a
+                       second Esc clears it, keeping the selected file
+                       revealed.
                        Root: - / Backspace up a directory · C into the
                        cursor's directory · ~ back to the project root ·
                        :treeroot [dir].
@@ -585,7 +587,9 @@ File tree              ,e opens an explorer sidebar pinned to the left edge
                        closes; :q from the last editing pane quits.
 History                Up/Down (or Ctrl-P/Ctrl-N) in :/  ?  cycles through
                        previously submitted commands/searches, separately;
-                       cycling back past the newest restores your draft.
+                       Up/Down recall only entries that start with what you
+                       typed (Ctrl-P/Ctrl-N walk them all); cycling back
+                       past the newest restores your draft.
                        Command/search history is persisted in project shada.
 :jumps                 Jumplist as a results list; Enter jumps to the entry.
 :chistory / :history   Command history as a results list; Enter reruns it.

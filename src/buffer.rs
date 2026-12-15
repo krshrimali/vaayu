@@ -533,7 +533,10 @@ impl Buffer {
         // so stale folds would point at unrelated lines.
         self.folds.clear();
         self.edit_seq += 1;
-        let max_line = self.rope.len_lines().saturating_sub(1);
+        // `line_count`, not `len_lines`: the empty line after a final
+        // newline is not a line the cursor (or the window's top) may sit on,
+        // or a file that shrank on disk reloads into a blank window.
+        let max_line = self.line_count().saturating_sub(1);
         self.cursor_line = self.cursor_line.min(max_line);
         self.cursor_col = self.cursor_col.min(self.line_len(self.cursor_line));
         self.desired_col = crate::grapheme::cursor_cell(
