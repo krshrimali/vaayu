@@ -83,6 +83,10 @@ pub struct Editor {
     pub mermaid: std::cell::RefCell<crate::mermaid::Service>,
     pub markdown_images: std::cell::RefCell<crate::markdown_images::Service>,
     pub graphics: std::cell::RefCell<crate::graphics::Capability>,
+    /// The display understands SGR 58 (underline color). Diagnostics and
+    /// misspellings get a colored underline only then; see
+    /// `crate::render::terminal_supports_underline_color`.
+    pub underline_color: bool,
     pub snippet: Option<crate::snippet::Session>,
     /// Secondary cursors while multiple cursors are active (`Ctrl-N`,
     /// `,ma`, ...); see `crate::multicursor`.
@@ -945,6 +949,7 @@ impl Editor {
             signature_shown: false,
             float: None,
             floating_terminal_id: None,
+            underline_color: crate::render::terminal_supports_underline_color(),
             markdown_preview: None,
             text_cache: None,
         }

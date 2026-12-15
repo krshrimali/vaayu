@@ -10,6 +10,8 @@ import pyte
 
 binary = str(pathlib.Path(sys.argv[1]).resolve())
 mock_lsp = str((pathlib.Path(__file__).parent / "mock_lsp.py").resolve())
+UNDERLINE_COLOR_HINTS = ("TMUX", "KITTY_WINDOW_ID", "WEZTERM_PANE", "ALACRITTY_WINDOW_ID",
+                         "GHOSTTY_RESOURCES_DIR", "WT_SESSION", "VTE_VERSION", "TERM_PROGRAM")
 
 
 def session(cwd, argv, cfg, cols, rows):
@@ -17,6 +19,10 @@ def session(cwd, argv, cfg, cols, rows):
     if pid == 0:
         os.chdir(cwd)
         os.environ.update(TERM="xterm-256color", XDG_CONFIG_HOME=str(cfg))
+        # pyte is the terminal here: don't let the outer terminal's variables
+        # turn on underline colors (SGR 58), which pyte prints as text.
+        for name in UNDERLINE_COLOR_HINTS:
+            os.environ.pop(name, None)
         os.execv(binary, [binary, *argv])
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
     screen = pyte.Screen(cols, rows)

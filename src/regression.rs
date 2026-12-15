@@ -12474,9 +12474,11 @@ fn ctrl_backslash_opens_and_closes_a_floating_terminal() {
     };
     assert!(e.terminals.iter().any(|p| p.id == terminal_id));
     assert_eq!(e.mode, Mode::Normal);
+    // Esc hides the float; the shell keeps running for the next Ctrl-\.
     e.feed_key(Key::Esc);
     assert!(e.float.is_none());
-    assert!(!e.terminals.iter().any(|p| p.id == terminal_id));
+    assert!(e.terminals.iter().any(|p| p.id == terminal_id));
+    assert_eq!(e.floating_terminal_id, Some(terminal_id));
     assert_eq!(e.buf().rope.to_string(), "buffer remains available\n");
 }
 
@@ -12497,8 +12499,12 @@ fn ctrl_backslash_hides_and_restores_the_same_terminal_session() {
         Some(crate::float::FloatBody::Terminal { terminal_id }) if *terminal_id == id
     ));
     assert_eq!(e.terminals.iter().filter(|p| p.id == id).count(), 1);
+    // Esc hides it the same way, without starting a second shell later.
     e.feed_key(Key::Esc);
-    assert!(e.terminals.iter().all(|p| p.id != id));
+    assert!(e.float.is_none());
+    e.feed_key(Key::Ctrl('\\'));
+    assert_eq!(e.floating_terminal_id, Some(id));
+    assert_eq!(e.terminals.iter().filter(|p| p.id == id).count(), 1);
 }
 
 #[test]
@@ -15974,10 +15980,11 @@ fn leaving_normal_mode_hides_an_unfocused_terminal_float_without_killing_it() {
     e.feed_key(Key::Esc);
     assert!(e.float.is_none());
     assert!(e.terminals.iter().any(|p| p.id == id));
-    // Esc in the focused float still closes it, shell and all.
+    // Esc in the focused float hides it too; the shell keeps running.
     e.feed_key(Key::Ctrl('\\'));
     e.feed_key(Key::Esc);
-    assert!(e.terminals.iter().all(|p| p.id != id));
+    assert!(e.float.is_none());
+    assert!(e.terminals.iter().any(|p| p.id == id));
 }
 
 #[test]
