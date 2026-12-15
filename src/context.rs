@@ -471,12 +471,17 @@ impl Editor {
             }
         };
         self.registers.set(Some('+'), text.clone(), false);
-        if let Some(pty) = self.attached_agent_terminal() {
-            let kind = pty.display_name();
-            pty.write_pasted_input(&text);
-            self.set_message(format!("Copied to + register and sent to {kind}"));
-        } else {
-            self.set_message("Copied to + register");
+        let Some(pty) = self.attached_agent_terminal() else {
+            self.set_message("Copied to + register, no AI agent terminal found");
+            return;
+        };
+        let (id, kind) = (pty.id, pty.display_name());
+        pty.write_pasted_input(&text);
+        self.set_message(format!("Copied to + register and sent to {kind}"));
+        if let Some(idx) = self.windows.iter().position(
+            |w| w.terminal == Some(id)
+        ) {
+            self.focus_pane_buffer(idx);
         }
     }
 
