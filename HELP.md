@@ -22,7 +22,7 @@ PRIVATE REVIEW COMMENTS
                         Empty drafts are never saved; :q closes only the comment.
 ,rl or :comments        List the review's comments (sorted by file and line)
 ,rv / ,rr / ,rx         View the thread / reply / resolve-reopen the comment on this line
-,rm or :commentmove     Re-anchor a comment to this line (or after m in the list)
+,rm or :commentmove     Re-anchor a comment to this line (or after m in the list; Esc cancels)
 ]r / [r                 Next / previous open comment, across files
 ,rs or :reviews         Reviews in this folder: Enter switches, n new, r rename,
                         c close/reopen, D delete (asks)

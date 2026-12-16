@@ -932,6 +932,7 @@ pub fn handle(ed: &mut Editor, key: Key) {
             ed.pending.awaiting = Some(Awaiting::ZPrefix);
         }
         Key::Esc => {
+            ed.cancel_review_move();
             ed.document_highlights.clear();
             ed.document_colors.clear();
             ed.inlay_hints.clear();

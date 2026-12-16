@@ -1029,7 +1029,7 @@ impl Editor {
         // working tree from the result.
         let ignore_ws = self.diff_ignore_whitespace && kind == "diff";
         let (tx, rx) = mpsc::channel();
-        self.git_task = Some(rx);
+        self.start_git_task(rx);
         self.set_message("Reading Git results…");
         std::thread::spawn(move || {
             let result = if kind == "stage" || kind == "unstage" {
@@ -1093,7 +1093,7 @@ impl Editor {
         let patch = value["_vaayu_git_patch"].as_str().unwrap_or("").to_string();
         let reverse = value["reverse"].as_bool().unwrap_or(false);
         let (tx, rx) = mpsc::channel();
-        self.git_task = Some(rx);
+        self.start_git_task(rx);
         self.set_message("Updating Git index…");
         std::thread::spawn(move || {
             let result = apply_patch(&root, &patch, reverse, true).map(|_| {

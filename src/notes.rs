@@ -1309,10 +1309,41 @@ impl Editor {
         let Some((p, s, e)) = self.review_ui.focus.as_ref() else {
             return false;
         };
-        b.path.as_ref() == Some(p)
-            && line >= *s
-            && line <= *e
-            && (self.review_ui.moving.is_some() || self.buffers.iter().any(|b| b.note.is_some()))
+        if b.path.as_ref() != Some(p) || line < *s || line > *e {
+            return false;
+        }
+        // A move counts only while its comment is still in the active
+        // review: deleting it or the review (here or in another session),
+        // or switching reviews, ends the tint.
+        let moving = self
+            .review_ui
+            .moving
+            .is_some_and(|id| self.reviews.view().is_some_and(|v| v.comment(id).is_some()));
+        moving || self.buffers.iter().any(|b| b.note.is_some())
+    }
+
+    /// Esc in Normal mode: drops a pending `m` move and its tint. Returns
+    /// whether there was one.
+    pub fn cancel_review_move(&mut self) -> bool {
+        if self.review_ui.moving.take().is_none() {
+            return false;
+        }
+        if !self.buffers.iter().any(|b| b.note.is_some()) {
+            self.review_ui.focus = None;
+        }
+        self.set_message("Move cancelled");
+        true
+    }
+
+    /// Another review became active (or none is): positions, a pending
+    /// move and the tint belonged to the old one.
+    pub(crate) fn review_ui_reset(&mut self) {
+        self.review_ui.live.clear();
+        self.review_ui.live_gen += 1;
+        self.review_ui.moving = None;
+        if !self.buffers.iter().any(|b| b.note.is_some()) {
+            self.review_ui.focus = None;
+        }
     }
 
     /// Comment marks to draw for `b`: `review_marks`, unless `,rV` hid them.

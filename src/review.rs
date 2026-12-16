@@ -313,8 +313,7 @@ impl Editor {
     pub fn review_switch_to(&mut self, id: &str, open_list: bool) {
         match self.reviews.switch(id) {
             Ok(()) => {
-                self.review_ui.live.clear();
-                self.review_ui.live_gen += 1;
+                self.review_ui_reset();
                 self.review_ui.filter = ListFilter::Open;
                 let title = self
                     .reviews
@@ -360,8 +359,7 @@ impl Editor {
         };
         match self.reviews.create(&title, base) {
             Ok(_) => {
-                self.review_ui.live.clear();
-                self.review_ui.live_gen += 1;
+                self.review_ui_reset();
                 self.set_message(format!(
                     "Started review \"{title}\" — ,rc adds comments · :reviews switches"
                 ));

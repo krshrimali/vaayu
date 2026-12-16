@@ -808,8 +808,7 @@ impl Editor {
             return Ok(());
         }
         self.reviews.create(title, Some(base.to_string()))?;
-        self.review_ui.live.clear();
-        self.review_ui.live_gen += 1;
+        self.review_ui_reset();
         Ok(())
     }
 
