@@ -493,7 +493,7 @@ pub fn draw(frame: &mut [Vec<u8>], ed: &Editor, s: &Strip) -> io::Result<()> {
     for line in search_lines(ed, b) {
         mark_range(line, line, &mut |m| m.search = true);
     }
-    if let Some(marks) = ed.review_marks(b) {
+    if let Some(marks) = ed.shown_review_marks(b) {
         for (&line, mark) in &marks.lines {
             let v = mark.kind as u8 + 1;
             mark_range(line, line, &mut |m| m.comment = m.comment.max(v));

@@ -56,6 +56,8 @@ mouse pointer are lit. Removed lines show after the line below them (-N lines).
 ]c / [c                 Next / previous change against the review base
 :reviewhunk / ,rh       The change at the cursor, removed lines included
 :reviewfocus [on|off] / ,rd   Dim or undim · :reviewstop closes the screen
+:reviewmarks [on|off] / ,rV  Show or hide comment marks, their text and the
+                        highlight in the code (the comments stay)
 :reviewcopy [all] / ,ry Copy the open (or all) comments with their code as a
                         prompt to paste into the agent that wrote the change
 The contents re-read git diff every few seconds while open. review_toc = "left"
@@ -495,6 +497,7 @@ Outline sidebar        ,lo / ,lO toggles a persistent symbol sidebar (LSP
                        gg/G, 0/^/$ and paging move; Ctrl-Q exports visible nodes.
                        Focused tree/outline panes show the selected-row cursor.
                        j/k move · Enter/o jump into the other pane ·
+                       / or ? searches symbols as you type, n/N repeat ·
                        h collapses a symbol with children (▾/▸ marks it) ·
                        l expands a collapsed one, else jumps like Enter ·
                        R refresh · f cycles a symbol-kind filter (all ->
@@ -823,6 +826,11 @@ c / C                  Commit staged changes / amend the last commit --
 r                      Refresh the workspace (re-runs `git status`)
 :gitstashpush          Stash all current tracked changes
 :gitlog                Commit log; Enter shows that commit's diff
+Ctrl-W v / Ctrl-W s     In any list (:gitlog, a commit's diff, :gitstatus,
+                       grep...): open it as a read-only buffer in a vertical /
+                       horizontal split, for /, Visual mode and yanks. Enter on
+                       a line opens it in the other window (a commit's diff
+                       arrives there as a colored buffer); q closes it
 :gitbranch             Local branches; Enter checks one out (refuses on
                        any unsaved buffer; reloads every open buffer
                        after switching)

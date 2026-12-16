@@ -233,6 +233,14 @@ pub struct Buffer {
     pub change_idx: Option<usize>,
     /// `U`: the last changed line and its text before the changes to it.
     pub uline: Option<(usize, String)>,
+    /// Vim's `nomodifiable`: the edit primitives refuse to change the text
+    /// and set `refused_edit`, which the editor reports as E21. Set on a
+    /// list opened as a buffer (`crate::listbuf`).
+    pub readonly: bool,
+    /// An edit was refused since the editor last looked (`take_refused_edit`).
+    refused_edit: std::cell::Cell<bool>,
+    /// The name of a pathless buffer (`[Git log]`), instead of `[No Name]`.
+    pub title: Option<String>,
 }
 
 /// A manual fold over an inclusive line range.
@@ -305,6 +313,9 @@ impl Buffer {
             changelist: Vec::new(),
             change_idx: None,
             uline: None,
+            readonly: false,
+            refused_edit: std::cell::Cell::new(false),
+            title: None,
         }
     }
 
@@ -360,6 +371,9 @@ impl Buffer {
             changelist: Vec::new(),
             change_idx: None,
             uline: None,
+            readonly: false,
+            refused_edit: std::cell::Cell::new(false),
+            title: None,
         })
     }
 
@@ -556,6 +570,7 @@ impl Buffer {
                 .note
                 .as_ref()
                 .map(|n| format!("[{}]", n.label))
+                .or_else(|| self.title.as_ref().map(|t| format!("[{t}]")))
                 .unwrap_or_else(|| "[No Name]".into()),
         }
     }
@@ -968,7 +983,24 @@ impl Buffer {
         }
     }
 
+    /// True (and remembered for `take_refused_edit`) when the buffer is
+    /// read-only, so an edit primitive must leave the text alone.
+    fn refuse_edit(&self) -> bool {
+        if self.readonly {
+            self.refused_edit.set(true);
+        }
+        self.readonly
+    }
+
+    /// Whether an edit was refused since the last call (then clears it).
+    pub fn take_refused_edit(&self) -> bool {
+        self.refused_edit.replace(false)
+    }
+
     pub fn insert_char(&mut self, line: usize, col: usize, ch: char) {
+        if self.refuse_edit() {
+            return;
+        }
         let idx = self.char_idx(line, col);
         let edit_line = (ch == '\n').then(|| self.rope.char_to_line(idx));
         self.rope.insert_char(idx, ch);
@@ -980,6 +1012,9 @@ impl Buffer {
     }
 
     pub fn insert_str(&mut self, line: usize, col: usize, s: &str) {
+        if self.refuse_edit() {
+            return;
+        }
         let idx = self.char_idx(line, col);
         let nl = s.matches('\n').count();
         let edit_line = (nl > 0).then(|| self.rope.char_to_line(idx));
@@ -994,6 +1029,9 @@ impl Buffer {
     /// Char-index-addressed variant of `insert_char`, for call sites that
     /// already have a rope char index rather than (line, col).
     pub fn insert_char_at(&mut self, idx: usize, ch: char) {
+        if self.refuse_edit() {
+            return;
+        }
         let edit_line = (ch == '\n').then(|| self.rope.char_to_line(idx));
         self.rope.insert_char(idx, ch);
         self.edit_seq += 1;
@@ -1005,6 +1043,9 @@ impl Buffer {
 
     /// Char-index-addressed variant of `insert_str`.
     pub fn insert_str_at(&mut self, idx: usize, s: &str) {
+        if self.refuse_edit() {
+            return;
+        }
         let nl = s.matches('\n').count();
         let edit_line = (nl > 0).then(|| self.rope.char_to_line(idx));
         self.rope.insert(idx, s);
@@ -1016,6 +1057,9 @@ impl Buffer {
     }
 
     pub fn delete_char_range(&mut self, start: usize, end: usize) -> String {
+        if self.refuse_edit() {
+            return String::new();
+        }
         if end <= start {
             return String::new();
         }

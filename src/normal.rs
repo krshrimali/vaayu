@@ -116,9 +116,16 @@ pub fn handle(ed: &mut Editor, key: Key) {
         crate::filetree::handle_key(ed, key);
         return;
     }
-    let outline_leader = ed.pending.awaiting.is_some()
-        || (ed.pending.is_empty()
-            && key.as_char().map(|c| c.to_string()) == Some(ed.config.leader.clone()));
+    // A `/` query being typed in the outline takes every key, the leader too.
+    let outline_searching = ed.active_outline()
+        && ed
+            .outline
+            .as_ref()
+            .is_some_and(|o| o.search_input.is_some());
+    let outline_leader = !outline_searching
+        && (ed.pending.awaiting.is_some()
+            || (ed.pending.is_empty()
+                && key.as_char().map(|c| c.to_string()) == Some(ed.config.leader.clone())));
     if ed.active_outline() && !outline_leader {
         crate::outline::handle_key(ed, key);
         return;
@@ -128,6 +135,25 @@ pub fn handle(ed: &mut Editor, key: Key) {
     if ed.active_review_toc() && !outline_leader {
         crate::review_toc::handle_key(ed, key);
         return;
+    }
+    // A list opened as a buffer (`crate::listbuf`): Enter opens the line's
+    // entry, `q` closes the window; everything else is the buffer's.
+    if ed.pending.is_empty() && ed.current_list_view().is_some() {
+        match key {
+            Key::Enter => {
+                ed.open_list_entry();
+                return;
+            }
+            Key::Char('q') if ed.macro_recording.is_none() => {
+                if ed.windows.len() > 1 {
+                    ed.close_window();
+                } else {
+                    crate::command::run_ex(ed, "q");
+                }
+                return;
+            }
+            _ => {}
+        }
     }
     // So does the quickfix window (`:copen`), over the quickfix list.
     if ed.active_quickfix_window() && !outline_leader {

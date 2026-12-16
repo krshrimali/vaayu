@@ -64,6 +64,16 @@ pub struct Outline {
     /// Identifies a collapsed node by (name, line) -- `SymbolNode` has no
     /// stable id, and this survives a same-content refresh well enough.
     pub collapsed: std::collections::BTreeSet<(String, usize)>,
+    /// `/` or `?` typed in the sidebar: the query being typed, searched
+    /// as you type (Vim's incsearch). `None` when not typing one.
+    pub search_input: Option<String>,
+    /// The last confirmed query, which `n`/`N` repeat and the rows
+    /// highlight.
+    pub search: String,
+    /// `/` searches down, `?` up; `n` keeps the direction, `N` flips it.
+    pub search_forward: bool,
+    /// Where the cursor was when `/` started, restored by Esc.
+    pub search_origin: usize,
 }
 
 impl Outline {
@@ -116,6 +126,60 @@ impl Outline {
         };
         self.cursor = self.cursor.min(self.nodes.len().saturating_sub(1));
         self.top = self.top.min(self.nodes.len().saturating_sub(1));
+    }
+
+    /// The query the rows highlight: the one being typed, else the last one.
+    pub fn active_query(&self) -> &str {
+        self.search_input.as_deref().unwrap_or(&self.search)
+    }
+
+    /// The text a row is searched in: what the sidebar shows after the
+    /// indent and fold marker, `kind name`.
+    pub fn search_text(n: &SymbolNode) -> String {
+        format!("{} {}", n.kind, n.name)
+    }
+
+    /// Moves the cursor to the next row matching `query`, starting after
+    /// `from` (or at it, with `include_from`), wrapping around the end.
+    /// `Err` holds the message to show: an invalid pattern or no match.
+    pub fn find(
+        &mut self,
+        query: &str,
+        from: usize,
+        include_from: bool,
+        forward: bool,
+        ignorecase: bool,
+        smartcase: bool,
+    ) -> Result<(), String> {
+        if query.is_empty() || self.nodes.is_empty() {
+            return Err("No previous search".into());
+        }
+        let re = search_regex(query, ignorecase, smartcase)?;
+        let len = self.nodes.len();
+        let from = from.min(len - 1);
+        let steps = if include_from { 0..len } else { 1..len + 1 };
+        for n in steps {
+            let idx = if forward {
+                (from + n) % len
+            } else {
+                (from + len - n % len) % len
+            };
+            if re
+                .is_match(&Self::search_text(&self.nodes[idx]))
+                .unwrap_or(false)
+            {
+                self.cursor = idx;
+                return Ok(());
+            }
+        }
+        Err(format!("Pattern not found: {query}"))
+    }
+
+    /// `/` (or `?` with `forward` false): starts typing a search query.
+    pub fn begin_search(&mut self, forward: bool) {
+        self.search_input = Some(String::new());
+        self.search_forward = forward;
+        self.search_origin = self.cursor;
     }
 
     /// Clamp the scroll offset so `cursor` is visible within a pane of
@@ -223,6 +287,21 @@ impl Outline {
 }
 
 /// LSP `SymbolKind` numeric values (1-indexed) mapped to a short label.
+/// The outline's search pattern, read as Vim reads `/` (`\\<`, `\\v`, ...),
+/// with `ignorecase`/`smartcase` applied the way buffer search does.
+pub fn search_regex(
+    query: &str,
+    ignorecase: bool,
+    smartcase: bool,
+) -> Result<fancy_regex::Regex, String> {
+    let pattern = crate::vimregex::translate_pattern(query);
+    fancy_regex::RegexBuilder::new(&pattern)
+        .backtrack_limit(100_000)
+        .case_insensitive(ignorecase && !(smartcase && query.chars().any(char::is_uppercase)))
+        .build()
+        .map_err(|e| e.to_string())
+}
+
 fn kind_label(kind: u64) -> &'static str {
     match kind {
         1 => "file",
@@ -320,7 +399,9 @@ impl Editor {
             self.close_window();
             return;
         }
-        self.outline.get_or_insert_with(Outline::default);
+        self.outline
+            .get_or_insert_with(Outline::default)
+            .search_input = None;
         let panes = self.windows.len();
         self.split_window(true, false);
         if self.windows.len() <= panes {
@@ -511,7 +592,86 @@ impl Editor {
     }
 }
 
+/// A key while a `/` or `?` query is being typed in the sidebar: edits it
+/// and moves to the first match as it changes; Enter keeps the match, Esc
+/// goes back to where the search started.
+fn search_key(ed: &mut Editor, key: Key) {
+    let (ic, sc) = (ed.config.ignorecase, ed.config.smartcase);
+    let Some(o) = ed.outline.as_mut() else {
+        return;
+    };
+    let Some(mut query) = o.search_input.take() else {
+        return;
+    };
+    match key {
+        Key::Esc => {
+            o.cursor = o.search_origin;
+            return;
+        }
+        Key::Enter => {
+            let query = if query.is_empty() {
+                o.search.clone()
+            } else {
+                query
+            };
+            let forward = o.search_forward;
+            let origin = o.search_origin;
+            let result = o.find(&query, origin, false, forward, ic, sc);
+            if !query.is_empty() {
+                o.search = query.clone();
+            }
+            if !query.is_empty() {
+                ed.hl_search = true;
+            }
+            match result {
+                Ok(()) => ed.set_message(format!("{}{query}", if forward { '/' } else { '?' })),
+                Err(e) => {
+                    if let Some(o) = ed.outline.as_mut() {
+                        o.cursor = origin;
+                    }
+                    ed.set_message(e);
+                }
+            }
+            return;
+        }
+        Key::Backspace => {
+            if query.pop().is_none() {
+                // Vim: Backspace on an empty query leaves the search.
+                o.cursor = o.search_origin;
+                return;
+            }
+        }
+        Key::Ctrl('u') => query.clear(),
+        Key::Ctrl('w') => {
+            let trimmed = query.trim_end_matches(char::is_whitespace);
+            let keep = trimmed
+                .char_indices()
+                .rev()
+                .find(|(_, c)| !c.is_alphanumeric() && *c != '_')
+                .map_or(0, |(i, c)| i + c.len_utf8());
+            query.truncate(keep);
+        }
+        Key::Char(c) | Key::Literal(c) => query.push(c),
+        _ => {}
+    }
+    // Incsearch: the cursor follows the first match from where `/` started,
+    // and returns there while nothing matches.
+    let (origin, forward) = (o.search_origin, o.search_forward);
+    if query.is_empty() || o.find(&query, origin, false, forward, ic, sc).is_err() {
+        o.cursor = origin;
+    }
+    o.search_input = Some(query);
+}
+
 pub fn handle_key(ed: &mut Editor, key: Key) {
+    if ed
+        .outline
+        .as_ref()
+        .is_some_and(|o| o.search_input.is_some())
+    {
+        search_key(ed, key);
+        return;
+    }
     if ed.outline.as_ref().is_some_and(|o| o.pending_g) {
         if let Some(o) = &mut ed.outline {
             o.pending_g = false;
@@ -643,6 +803,29 @@ pub fn handle_key(ed: &mut Editor, key: Key) {
             });
             if let Some(label) = label {
                 ed.set_message(format!("Outline filter: {label}"));
+            }
+        }
+        Key::Char('/') | Key::Char('?') => {
+            if let Some(o) = &mut ed.outline {
+                o.begin_search(key == Key::Char('/'));
+            }
+        }
+        Key::Char('n') | Key::Char('N') => {
+            let (ic, sc) = (ed.config.ignorecase, ed.config.smartcase);
+            let result = ed.outline.as_mut().map(|o| {
+                let forward = o.search_forward == (key == Key::Char('n'));
+                let query = o.search.clone();
+                let from = o.cursor;
+                o.find(&query, from, false, forward, ic, sc)
+                    .map(|()| format!("{}{query}", if forward { '/' } else { '?' }))
+            });
+            if matches!(result, Some(Ok(_))) {
+                ed.hl_search = true;
+            }
+            match result {
+                Some(Ok(msg)) => ed.set_message(msg),
+                Some(Err(e)) => ed.set_message(e),
+                None => {}
             }
         }
         Key::Char(':') => ed.enter_command(crate::mode::CommandKind::Ex),

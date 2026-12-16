@@ -16023,3 +16023,237 @@ fn toursteps_picker_shows_the_anchor_resolved_line() {
     );
     std::fs::remove_dir_all(root).ok();
 }
+
+#[test]
+fn deleting_a_comment_clears_the_tint_on_its_lines() {
+    let root = temp();
+    let p = root.join("a.rs");
+    std::fs::write(&p, "one\ntwo\nthree\n").unwrap();
+    let mut e = review_editor(&root);
+    e.open_file(p.clone()).unwrap();
+    add_comment(&mut e, "2G", "about two");
+    let id = e.reviews.view().unwrap().comments[0].id;
+    // Opening the comment for editing tints its line.
+    e.edit_note(id);
+    let file_buf = |e: &Editor| {
+        e.buffers
+            .iter()
+            .find(|b| b.path.as_ref() == Some(&p))
+            .unwrap()
+            .clone()
+    };
+    assert!(e.review_focus_covers(&file_buf(&e), 1));
+    // Delete it from the list while its composer is open.
+    e.comments_results();
+    keys(&mut e, "dy");
+    assert!(e.reviews.view().unwrap().comments.is_empty());
+    assert!(
+        !e.review_focus_covers(&file_buf(&e), 1),
+        "the deleted comment's line must not stay highlighted"
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn reviewmarks_hides_and_shows_comments_in_the_code() {
+    let root = temp();
+    let p = root.join("a.rs");
+    std::fs::write(&p, "one\ntwo\n").unwrap();
+    let mut e = review_editor(&root);
+    e.open_file(p).unwrap();
+    add_comment(&mut e, "2G", "note");
+    assert!(e.shown_review_marks(e.buf()).is_some());
+    crate::command::run_ex(&mut e, "reviewmarks off");
+    assert!(e.shown_review_marks(e.buf()).is_none());
+    assert!(
+        e.review_marks(e.buf()).is_some(),
+        "the comments themselves stay"
+    );
+    keys(&mut e, ",rV");
+    assert!(
+        e.shown_review_marks(e.buf()).is_some(),
+        ",rV toggles back on"
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn outline_slash_searches_symbols_and_n_repeats() {
+    let mut e = editor("fn a() {}\n");
+    e.screen_rows = 24;
+    e.screen_cols = 120;
+    e.toggle_outline();
+    assert!(e.active_outline());
+    let node = |name: &str, line| crate::outline::SymbolNode {
+        name: name.into(),
+        kind: "fn",
+        line,
+        col: 0,
+        depth: 0,
+        end_line: line,
+    };
+    let o = e.outline.as_mut().unwrap();
+    o.nodes = vec![
+        node("alpha", 0),
+        node("parse_beta", 1),
+        node("gamma", 2),
+        node("parse_delta", 3),
+    ];
+    o.all_nodes = o.nodes.clone();
+    o.cursor = 0;
+    keys(&mut e, "/parse");
+    assert_eq!(
+        e.outline.as_ref().unwrap().cursor,
+        1,
+        "incsearch moves as you type"
+    );
+    keys(&mut e, "\n");
+    assert!(e.outline.as_ref().unwrap().search_input.is_none());
+    assert_eq!(e.outline.as_ref().unwrap().cursor, 1);
+    keys(&mut e, "n");
+    assert_eq!(e.outline.as_ref().unwrap().cursor, 3);
+    keys(&mut e, "n");
+    assert_eq!(e.outline.as_ref().unwrap().cursor, 1, "n wraps around");
+    keys(&mut e, "N");
+    assert_eq!(e.outline.as_ref().unwrap().cursor, 3);
+    // Esc goes back to where the search started; the leader is just text.
+    keys(&mut e, "/gam,\x1b");
+    assert_eq!(e.outline.as_ref().unwrap().cursor, 3);
+    assert!(e.active_outline());
+    keys(&mut e, "?alpha\n");
+    assert_eq!(e.outline.as_ref().unwrap().cursor, 0);
+    keys(&mut e, "/zzz\n");
+    assert!(e.message.contains("Pattern not found"), "{}", e.message);
+}
+
+#[test]
+fn ctrl_w_v_opens_a_list_as_a_read_only_buffer_in_a_split() {
+    use crate::results::{Entry, Results};
+    let root = temp();
+    let target = root.join("t.rs");
+    std::fs::write(&target, "a\nb\nc\n").unwrap();
+    let mut e = editor("code\n");
+    e.screen_rows = 24;
+    e.screen_cols = 120;
+    e.project_root = root.clone();
+    let entries = vec![
+        Entry::text("first plain row"),
+        Entry::location(target.clone(), 2, 0, "c"),
+        Entry::text("third row with needle"),
+    ];
+    e.show_results(Results::new("My list", entries));
+    assert_eq!(e.mode, Mode::Results);
+    e.feed_key(Key::Ctrl('w'));
+    keys(&mut e, "v");
+    assert_eq!(e.mode, Mode::Normal);
+    assert_eq!(e.windows.len(), 2);
+    assert!(e.buf().readonly);
+    assert_eq!(e.buf().name(), "[My list]");
+    assert_eq!(e.buf().line_count(), 3);
+    assert_eq!(e.buf().line_text(1), "t.rs:3:1  c");
+    // Vim works on it: search, Visual yank; edits are refused.
+    keys(&mut e, "gg/needle\n");
+    assert_eq!(e.cursor().0, 2);
+    keys(&mut e, "Vy");
+    assert_eq!(
+        e.registers.get(None).unwrap().text.trim_end(),
+        "third row with needle"
+    );
+    keys(&mut e, "ddx");
+    assert_eq!(e.buf().line_count(), 3);
+    assert!(e.message.contains("E21"), "{}", e.message);
+    keys(&mut e, "ihello");
+    assert_eq!(e.mode, Mode::Normal);
+    assert_eq!(e.buf().line_text(0), "first plain row");
+    // Enter on a location opens it in the other window; the list stays.
+    let list_win = e.active_window;
+    keys(&mut e, "2G\n");
+    assert_ne!(e.active_window, list_win);
+    assert_eq!(e.buf().path.as_ref(), Some(&target));
+    assert_eq!(e.cursor().0, 2);
+    assert!(e
+        .windows
+        .iter()
+        .any(|w| e.list_views.contains_key(&w.buffer)));
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn a_diff_opened_as_a_buffer_is_colored_by_line() {
+    use crate::listbuf::Role;
+    use crate::results::{Entry, Results};
+    let mut e = editor("code\n");
+    e.screen_rows = 24;
+    e.screen_cols = 120;
+    let text =
+        "commit abc\nAuthor: me\n\ndiff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n";
+    let r = Results::new("Git show abc", text.lines().map(Entry::text).collect());
+    e.open_list_buffer(r, crate::listbuf::Place::Split { vertical: true });
+    let v = e.current_list_view().unwrap();
+    assert_eq!(v.color_at(0, 0), Some(Role::Commit));
+    assert_eq!(v.color_at(3, 5), Some(Role::FileHeader));
+    assert_eq!(v.color_at(4, 0), Some(Role::Meta));
+    assert_eq!(v.color_at(6, 0), Some(Role::Hunk));
+    assert_eq!(v.color_at(7, 2), Some(Role::Removed));
+    assert_eq!(v.color_at(8, 2), Some(Role::Added));
+    assert_eq!(v.color_at(2, 0), None);
+}
+
+#[test]
+fn git_log_buffer_enter_opens_the_commit_diff_as_a_buffer_beside_it() {
+    let (root, git) = git_workspace_fixture();
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "second commit"]);
+    let mut e = editor("");
+    e.screen_rows = 24;
+    e.screen_cols = 160;
+    e.project_root = root.clone();
+    e.git_log();
+    let start = std::time::Instant::now();
+    while e.mode != Mode::Results {
+        e.poll_jobs();
+        assert!(start.elapsed() < std::time::Duration::from_secs(5));
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    e.feed_key(Key::Ctrl('w'));
+    keys(&mut e, "v");
+    assert!(e.buf().readonly);
+    let log_buf = e.buf().id;
+    assert!(e.buf().line_text(0).contains("second commit"));
+    let v = e.current_list_view().unwrap();
+    assert_eq!(
+        v.color_at(0, 0),
+        Some(crate::listbuf::Role::Commit),
+        "the hash is colored"
+    );
+    keys(&mut e, "gg\n");
+    let start = std::time::Instant::now();
+    while !e
+        .buf()
+        .title
+        .as_deref()
+        .is_some_and(|t| t.starts_with("Git show"))
+    {
+        e.poll_jobs();
+        assert!(start.elapsed() < std::time::Duration::from_secs(5));
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(
+        e.mode,
+        Mode::Normal,
+        "the diff is a buffer, not the full-screen list"
+    );
+    assert!(e.buf().readonly);
+    assert!(
+        e.windows.iter().any(|w| w.buffer == log_buf),
+        "the log stays open beside the diff"
+    );
+    let diff_line = (0..e.buf().line_count())
+        .find(|&l| e.buf().line_text(l).starts_with("diff --git"))
+        .unwrap();
+    assert_eq!(
+        e.current_list_view().unwrap().color_at(diff_line, 0),
+        Some(crate::listbuf::Role::FileHeader)
+    );
+    std::fs::remove_dir_all(root).ok();
+}

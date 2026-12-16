@@ -105,6 +105,11 @@ pub struct Editor {
     previous_visual_repeat: Option<crate::visual::RepeatSelection>,
     pub reviews: crate::review_store::Reviews,
     pub review_ui: crate::notes::ReviewUi,
+    /// Lists opened as read-only buffers (`crate::listbuf`), by buffer id.
+    pub list_views: HashMap<u64, crate::listbuf::ListView>,
+    /// Where a list opened from a list buffer's entry goes once its
+    /// background task (a commit's diff) finishes.
+    pub list_target: Option<crate::listbuf::Place>,
     pub results: Option<crate::results::Results>,
     /// Set when the command line was opened (`:`) from within a Results-panel
     /// overlay, so `:q`/`:quit` dismisses the panel (returns to the buffer)
@@ -707,6 +712,8 @@ impl Editor {
             review_results: None,
             reviews,
             review_ui: Default::default(),
+            list_views: Default::default(),
+            list_target: None,
             recovery: Default::default(),
             layout_cache: Default::default(),
             rainbow_cache: std::cell::RefCell::new(None),
@@ -1638,6 +1645,14 @@ impl Editor {
             }
         }
         self.feed_key_inner(key);
+        // A read-only buffer (a list opened as a buffer) refused an edit:
+        // say so the way Vim does, and don't stay in Insert mode on it.
+        if self.buf().take_refused_edit() || (self.buf().readonly && self.mode == Mode::Insert) {
+            if self.mode == Mode::Insert {
+                self.enter_normal();
+            }
+            self.set_message("E21: Cannot make changes, 'modifiable' is off");
+        }
         crate::multicursor::after_key(self);
         self.maybe_dismiss_float();
         // Marks, the jumplist, and background windows' cached cursors live on
