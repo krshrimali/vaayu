@@ -33,6 +33,7 @@ mod jobs;
 mod key;
 mod keymap;
 mod language;
+mod listbuf;
 mod log;
 mod lsp;
 mod markdown;

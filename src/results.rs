@@ -83,6 +83,8 @@ pub const PREVIEW_CONTEXT_BEFORE: usize = 1;
 pub enum ResultsPending {
     Delete,
     G(usize),
+    /// `Ctrl-W` was pressed: `v` / `s` next open the list in a split.
+    Window,
 }
 #[derive(Clone, Debug)]
 pub struct Results {
@@ -296,6 +298,10 @@ impl Results {
                 ("g / G", "First / last entry"),
                 ("Enter", "Open the current entry or run its action"),
                 ("Ctrl-v / Ctrl-x", "Open in a vertical / horizontal split"),
+                (
+                    "Ctrl-W v / Ctrl-W s",
+                    "Open this list as a read-only buffer in a vertical / horizontal split",
+                ),
                 ("Ctrl-t", "Open in a new tab"),
                 ("/ / g?", "Search forward / backward; Enter submits"),
                 ("n / N", "Repeat the search / reverse its direction"),
@@ -607,6 +613,15 @@ pub fn handle(ed: &mut Editor, key: Key) {
         ed.task_delete_prompt();
         return;
     }
+    if pending == Some(ResultsPending::Window) {
+        match key {
+            Key::Char('v') | Key::Ctrl('v') => ed.results_to_split(true),
+            Key::Char('s' | 'S') | Key::Ctrl('s') => ed.results_to_split(false),
+            Key::Esc => {}
+            _ => ed.set_message("In a list, Ctrl-W v / Ctrl-W s open it in a split"),
+        }
+        return;
+    }
     let leader_pending = matches!(
         ed.pending.awaiting.as_ref(),
         Some(crate::normal::Awaiting::Leader { .. })
@@ -629,6 +644,11 @@ pub fn handle(ed: &mut Editor, key: Key) {
         ed.remember_results();
         ed.enter_command(crate::mode::CommandKind::Ex);
         ed.cmdline_over_results = true;
+        return;
+    }
+    // `Ctrl-W v` / `Ctrl-W s`: the list as a buffer in a split.
+    if key == Key::Ctrl('w') && !query_editing && !ed.results.as_ref().unwrap().menu {
+        ed.results.as_mut().unwrap().pending = Some(ResultsPending::Window);
         return;
     }
     let searching = ed.results.as_ref().unwrap().search_input;

@@ -997,6 +997,12 @@ pub fn prepare_view(ed: &mut Editor, cols: usize, rows: usize) {
         .zip(&rects)
         .find_map(|(w, r)| w.outline.then_some(r.height));
     if let (Some(h), Some(o)) = (outline_h, ed.outline.as_mut()) {
+        // A `/` prompt covers the last row.
+        let h = if o.search_input.is_some() && h > 1 {
+            h - 1
+        } else {
+            h
+        };
         o.ensure_visible(h);
     }
     ed.sync_quickfix_window();
@@ -2671,7 +2677,9 @@ fn draw_pane(
             .filter(|(a, b)| b > a)
             .map(|(a, z)| (b.pos_from_char_idx(*a), b.pos_from_char_idx(z - 1)))
     });
-    let review_marks = ed.review_marks(b);
+    let review_marks = ed.shown_review_marks(b);
+    // A list opened as a buffer colors its diff lines and locations.
+    let list_view = ed.list_views.get(&b.id);
     // The review screen's diff for this buffer (`crate::review_toc`): its
     // signs, changed words and removed lines stand in for HEAD's, and the
     // lines it did not change are dimmed.
@@ -3426,6 +3434,11 @@ fn draw_pane(
                 .iter()
                 .find(|(a, z, _)| g.col >= *a && g.col < *z)
                 .map(|(_, _, c)| ed.theme.syntax(*c))
+                .or_else(|| {
+                    list_view
+                        .and_then(|v| v.color_at(d.line, g.col))
+                        .map(|role| role.color(&ed.theme))
+                })
                 .unwrap_or(Color::Reset);
             // Semantic tokens refine the base tree-sitter color when present.
             let color = sem_row
@@ -6017,11 +6030,41 @@ fn draw_outline_pane(
     active: bool,
 ) -> io::Result<Option<(usize, usize)>> {
     let mut cursor = None;
+    // `/` being typed: its prompt takes the pane's last row.
+    let prompt_row = outline
+        .search_input
+        .as_ref()
+        .filter(|_| rect.height > 1)
+        .map(|q| (rect.height - 1, q));
+    // Matches of the current query, highlighted like buffer search.
+    let search = Some(outline.active_query())
+        .filter(|q| !q.is_empty() && (ed.hl_search || outline.search_input.is_some()))
+        .and_then(|q| {
+            crate::outline::search_regex(q, ed.config.ignorecase, ed.config.smartcase).ok()
+        });
     for y in 0..rect.height {
         let Some(row) = frame.get_mut(rect.y + y) else {
             continue;
         };
+        if let Some((py, query)) = prompt_row.filter(|(py, _)| *py == y) {
+            let prefix = if outline.search_forward { '/' } else { '?' };
+            let line = format!("{prefix}{query}");
+            if active {
+                cursor = Some((
+                    rect.x + line.width().min(rect.width.saturating_sub(1)),
+                    rect.y + py,
+                ));
+            }
+            queue!(
+                row,
+                MoveTo(rect.x as u16, (rect.y + y) as u16),
+                ResetColor,
+                Print(pad(&line, rect.width))
+            )?;
+            continue;
+        }
         let node_idx = outline.top + y;
+        let mut lead = 0;
         let text = match outline.nodes.get(node_idx) {
             Some(n) => {
                 let marker = if !outline.has_children(n) {
@@ -6031,9 +6074,22 @@ fn draw_outline_pane(
                 } else {
                     "▾ "
                 };
-                format!("{}{}{} {}", "  ".repeat(n.depth), marker, n.kind, n.name)
+                let indent = "  ".repeat(n.depth);
+                lead = indent.len() + marker.len();
+                format!("{indent}{marker}{} {}", n.kind, n.name)
             }
             None => String::new(),
+        };
+        // Byte ranges of `text` the query matches (in `kind name`, after
+        // the indent and marker).
+        let hits: Vec<(usize, usize)> = match (&search, text.get(lead..)) {
+            (Some(re), Some(body)) if !body.is_empty() => re
+                .find_iter(body)
+                .filter_map(Result::ok)
+                .filter(|m| m.end() > m.start())
+                .map(|m| (lead + m.start(), lead + m.end()))
+                .collect(),
+            _ => Vec::new(),
         };
         let kind_color = outline.nodes.get(node_idx).map(|n| {
             let class = match n.kind {
@@ -6065,7 +6121,7 @@ fn draw_outline_pane(
                 SetAttribute(Attribute::NoReverse),
                 ResetColor
             )?;
-        } else {
+        } else if hits.is_empty() {
             queue!(
                 row,
                 MoveTo(rect.x as u16, (rect.y + y) as u16),
@@ -6073,6 +6129,33 @@ fn draw_outline_pane(
                 Print(pad(&text, rect.width))
             )?;
             queue!(row, ResetColor)?;
+        } else {
+            // Draw the row in pieces so each match gets the search colors.
+            let padded = pad(&text, rect.width);
+            queue!(row, MoveTo(rect.x as u16, (rect.y + y) as u16))?;
+            let mut at = 0;
+            for (a, z) in hits.iter().copied().filter(|(a, _)| *a < padded.len()) {
+                let z = z.min(padded.len());
+                if !padded.is_char_boundary(a) || !padded.is_char_boundary(z) || a < at {
+                    continue;
+                }
+                queue!(
+                    row,
+                    SetForegroundColor(kind_color.unwrap_or(Color::Reset)),
+                    Print(&padded[at..a]),
+                    SetBackgroundColor(fixed_bg(ed.theme.search_bg)),
+                    SetForegroundColor(contrast_on(ed.theme.search_bg)),
+                    Print(&padded[a..z]),
+                    ResetColor
+                )?;
+                at = z;
+            }
+            queue!(
+                row,
+                SetForegroundColor(kind_color.unwrap_or(Color::Reset)),
+                Print(&padded[at..]),
+                ResetColor
+            )?;
         }
     }
     Ok(cursor)

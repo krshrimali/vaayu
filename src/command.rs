@@ -1212,6 +1212,10 @@ pub const EX_COMMANDS: &[(&str, &str)] = &[
         "Dim the lines a change left alone: on, off or toggle",
     ),
     (
+        "reviewmarks",
+        "Show or hide review comments and highlights in the code: on, off or toggle",
+    ),
+    (
         "reviewcopy",
         "Copy the open review comments as an agent prompt (all: every comment)",
     ),
@@ -1849,6 +1853,7 @@ pub fn run_ex(ed: &mut Editor, raw: &str) {
         "reviewstop" => ed.review_stop(),
         "reviewtoc" => ed.review_toc_move(rest),
         "reviewfocus" => ed.review_focus_set(rest),
+        "reviewmarks" => ed.review_marks_set(rest),
         "reviewcopy" => ed.review_copy(rest),
         "reviewhunk" => ed.review_hunk(),
         "reviewsplit" => ed.review_split_set(rest),

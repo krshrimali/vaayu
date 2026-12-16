@@ -1118,6 +1118,18 @@ impl Editor {
                 Err(e) => e.to_string(),
             };
             self.finish_job("git", result.is_ok(), &detail);
+            // Started from a list buffer's entry: the list opens as a
+            // buffer beside it instead of full screen.
+            let result = match result {
+                Ok(r) => match self.deliver_to_list_buffer(r) {
+                    None => return true,
+                    Some(r) => Ok(r),
+                },
+                Err(e) => {
+                    self.list_target = None;
+                    Err(e)
+                }
+            };
             match result {
                 Ok(r) => {
                     if self.mode == crate::mode::Mode::Insert {

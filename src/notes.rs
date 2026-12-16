@@ -140,6 +140,9 @@ pub struct ReviewUi {
     pub moving: Option<u64>,
     /// Lines highlighted while a comment is being written or viewed.
     pub focus: Option<(PathBuf, usize, usize)>,
+    /// `,rV` / `:reviewmarks off`: hides the comment gutter marks, their
+    /// virtual text and the focus tint, leaving the comments untouched.
+    pub hidden: bool,
     marks: RefCell<HashMap<u64, MarksEntry>>,
     /// Per-file fingerprint of the last full re-anchoring pass.
     refreshed: HashMap<PathBuf, u64>,
@@ -809,6 +812,8 @@ impl Editor {
                 }
             },
         };
+        // The old lines' tint from `m` in the list ends with the move.
+        self.review_ui.focus = None;
         let Some(path) = self.buf().path.clone() else {
             self.set_message("Open the source file to move the comment to");
             return;
@@ -1293,12 +1298,49 @@ impl Editor {
         Some(m)
     }
 
-    /// Lines to tint while writing or viewing a comment.
+    /// Lines to tint while writing or viewing a comment. The tint lasts only
+    /// while a comment composer is open or a `,rm` move is pending: once
+    /// neither is (the comment was saved, deleted, moved or discarded),
+    /// a stale `focus` range draws nothing.
     pub fn review_focus_covers(&self, b: &Buffer, line: usize) -> bool {
-        self.review_ui
-            .focus
-            .as_ref()
-            .is_some_and(|(p, s, e)| b.path.as_ref() == Some(p) && line >= *s && line <= *e)
+        if self.review_ui.hidden {
+            return false;
+        }
+        let Some((p, s, e)) = self.review_ui.focus.as_ref() else {
+            return false;
+        };
+        b.path.as_ref() == Some(p)
+            && line >= *s
+            && line <= *e
+            && (self.review_ui.moving.is_some() || self.buffers.iter().any(|b| b.note.is_some()))
+    }
+
+    /// Comment marks to draw for `b`: `review_marks`, unless `,rV` hid them.
+    pub fn shown_review_marks(&self, b: &Buffer) -> Option<Rc<LineMarks>> {
+        if self.review_ui.hidden {
+            return None;
+        }
+        self.review_marks(b)
+    }
+
+    /// `:reviewmarks [on|off|toggle]` / `,rV`: shows or hides the review's
+    /// comment marks, virtual text and highlights in the code. The comments
+    /// themselves, the list and the status-line count stay.
+    pub fn review_marks_set(&mut self, arg: &str) {
+        let hidden = match arg.trim() {
+            "" | "toggle" => !self.review_ui.hidden,
+            "on" => false,
+            "off" => true,
+            other => {
+                return self.set_message(format!("Usage: :reviewmarks [on|off] (not {other})"))
+            }
+        };
+        self.review_ui.hidden = hidden;
+        self.set_message(if hidden {
+            "Review comments hidden in the code (,rV shows them)"
+        } else {
+            "Review comments shown in the code"
+        });
     }
 
     /// Status line segment: open comments in this file and agent activity.
@@ -1495,6 +1537,12 @@ impl Editor {
         let result = self
             .reviews
             .apply_batch(ids.iter().map(|id| Op::Delete { id: *id }).collect());
+        // The deleted comment's lines may still be tinted from opening,
+        // editing or moving it: drop that with the comment.
+        self.review_ui.focus = None;
+        if self.review_ui.moving.is_some_and(|id| ids.contains(&id)) {
+            self.review_ui.moving = None;
+        }
         self.buffers
             .retain(|b| !b.note_id().is_some_and(|id| ids.contains(&id)));
         if self.buffers.is_empty() {

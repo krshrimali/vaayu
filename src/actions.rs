@@ -366,6 +366,12 @@ pub static ACTIONS: &[Action] = &[
         handler: |ed| ed.review_focus_set(""),
     },
     Action {
+        id: "review.marks",
+        title: "Show / hide review comments and highlights in the code",
+        keys: "rV",
+        handler: |ed| ed.review_marks_set(""),
+    },
+    Action {
         id: "review.copy",
         title: "Copy the open review comments as an agent prompt",
         keys: "ry",

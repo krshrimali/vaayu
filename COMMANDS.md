@@ -70,6 +70,7 @@ Reviewed against `4f1b81d` on 2026-10-08. The tables cover every entry in [the E
 | `:reviewstop` | Close the review screen (its comments stay) |
 | `:reviewtoc` | Move the review contents: left, right, top or bottom |
 | `:reviewfocus` | Dim the lines a change left alone: on, off or toggle |
+| `:reviewmarks` | Show or hide review comments and highlights in the code: on, off or toggle |
 | `:reviewcopy` | Copy the open review comments as an agent prompt (all: every comment) |
 | `:reviewhunk` | The change at the cursor against the review base, removed lines too |
 | `:reviewsplit` | Toggle a pane beside the file showing its content at the review base |
@@ -311,6 +312,7 @@ Default leader is `,`; replace it with your configured leader. Keys are literal 
 | `,rw` | `review.save` | Retry comment writes and reload other sessions' changes |
 | `,rt` | `review.screen` | Review screen: show / hide the changed-files contents |
 | `,rd` | `review.focus` | Review screen: dim / undim the lines the change left alone |
+| `,rV` | `review.marks` | Show / hide review comments and highlights in the code |
 | `,ry` | `review.copy` | Copy the open review comments as an agent prompt |
 | `,rh` | `review.hunk` | Review screen: the change at the cursor, removed lines too |
 | `,rW` | `review.worktrees` | Git worktrees and what each was made for |
