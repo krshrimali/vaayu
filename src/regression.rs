@@ -16257,3 +16257,74 @@ fn git_log_buffer_enter_opens_the_commit_diff_as_a_buffer_beside_it() {
     );
     std::fs::remove_dir_all(root).ok();
 }
+
+#[test]
+fn a_pending_move_tint_ends_on_esc_and_when_its_review_goes() {
+    let root = temp();
+    let p = root.join("a.rs");
+    std::fs::write(&p, "one\ntwo\nthree\n").unwrap();
+    let mut e = review_editor(&root);
+    e.open_file(p.clone()).unwrap();
+    add_comment(&mut e, "2G", "about two");
+    let file_buf = |e: &Editor| {
+        e.buffers
+            .iter()
+            .find(|b| b.path.as_ref() == Some(&p))
+            .unwrap()
+            .clone()
+    };
+    // `m` in the list tints the comment's line until `,rm`...
+    e.comments_results();
+    keys(&mut e, "m");
+    assert!(e.review_ui.moving.is_some());
+    assert!(e.review_focus_covers(&file_buf(&e), 1));
+    // ...or Esc, which cancels the move.
+    e.feed_key(Key::Esc);
+    assert!(e.review_ui.moving.is_none());
+    assert!(!e.review_focus_covers(&file_buf(&e), 1));
+    // Deleting the review under a pending move drops the tint too.
+    e.comments_results();
+    keys(&mut e, "m");
+    assert!(e.review_focus_covers(&file_buf(&e), 1));
+    let id = e.reviews.view().unwrap().id.clone();
+    e.reviews.delete(&id).unwrap();
+    assert!(
+        !e.review_focus_covers(&file_buf(&e), 1),
+        "a move into a deleted review must not keep its line tinted"
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_list_buffer_waits_only_for_the_git_task_it_started() {
+    use crate::listbuf::Place;
+    let mut e = editor("code\n");
+    e.list_target = Some(Place::Split { vertical: true });
+    let (_tx, rx) = std::sync::mpsc::channel();
+    e.start_git_task(rx);
+    assert!(
+        e.list_target.is_none(),
+        "a later git command's list must open where it always did"
+    );
+}
+
+#[test]
+fn a_list_for_a_window_that_changed_opens_in_a_new_split() {
+    use crate::listbuf::Place;
+    use crate::results::{Entry, Results};
+    let mut e = editor("code\n");
+    e.screen_rows = 24;
+    e.screen_cols = 120;
+    let code = e.buf().id;
+    // The window the list was meant for has gone: index 3, a dead buffer.
+    e.open_list_buffer(
+        Results::new("Late list", vec![Entry::text("row")]),
+        Place::Window {
+            index: 3,
+            buffer: code + 1000,
+        },
+    );
+    assert_eq!(e.buf().name(), "[Late list]");
+    assert_eq!(e.windows.len(), 2, "it splits instead of replacing a pane");
+    assert!(e.windows.iter().any(|w| w.buffer == code));
+}

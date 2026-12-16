@@ -458,7 +458,7 @@ impl Editor {
     pub fn git_log(&mut self) {
         let root = self.project_root.clone();
         let (tx, rx) = mpsc::channel();
-        self.git_task = Some(rx);
+        self.start_git_task(rx);
         self.set_message("Reading Git log…");
         std::thread::spawn(move || {
             let result = run(
@@ -495,7 +495,7 @@ impl Editor {
             .unwrap_or_default();
         let root = self.project_root.clone();
         let (tx, rx) = mpsc::channel();
-        self.git_task = Some(rx);
+        self.start_git_task(rx);
         self.set_message("Reading file history…");
         std::thread::spawn(move || {
             let path_str = path.to_string_lossy().into_owned();
@@ -536,7 +536,7 @@ impl Editor {
         let root = self.project_root.clone();
         let hash = hash.to_string();
         let (tx, rx) = mpsc::channel();
-        self.git_task = Some(rx);
+        self.start_git_task(rx);
         self.set_message(format!("Reading commit {hash}…"));
         std::thread::spawn(move || {
             let result = run(&root, &["show", "--no-color", &hash]).map(|text| {
@@ -682,7 +682,7 @@ impl Editor {
     fn git_remote_op(&mut self, op: &'static str) {
         let root = self.project_root.clone();
         let (tx, rx) = mpsc::channel();
-        self.git_task = Some(rx);
+        self.start_git_task(rx);
         self.set_message(format!("Running git {op}…"));
         self.progress.begin("git", "git", op, None);
         std::thread::spawn(move || {

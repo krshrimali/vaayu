@@ -68,8 +68,10 @@ impl ListView {
 pub enum Place {
     /// A new split of the current window.
     Split { vertical: bool },
-    /// Window `index`, replacing what it shows.
-    Window(usize),
+    /// Window `index`, replacing what it shows, while it still shows
+    /// `buffer`. Windows can close or change while a git task runs, so a
+    /// window that no longer matches gets a new split instead.
+    Window { index: usize, buffer: u64 },
 }
 
 /// Whether `lines` read as a diff (`git show`, `git diff`, a stash).
@@ -228,10 +230,20 @@ impl Editor {
         self.list_views.insert(id, ListView { results: r, spans });
         match place {
             Place::Split { vertical } => self.split_window(vertical, false),
-            Place::Window(i) if i < self.windows.len() && i != self.active_window => {
-                self.focus_window(i)
+            Place::Window { index, buffer } => {
+                let shows = |ed: &Self| {
+                    if index == ed.active_window {
+                        ed.buf().id == buffer
+                    } else {
+                        ed.windows.get(index).is_some_and(|w| w.buffer == buffer)
+                    }
+                };
+                if !shows(self) {
+                    self.split_window(true, false);
+                } else if index != self.active_window {
+                    self.focus_window(index);
+                }
             }
-            _ => {}
         }
         if idx != self.cur {
             self.note_alternate_buffer();
@@ -322,19 +334,26 @@ impl Editor {
         let list_window = self.active_window;
         let previous = self.results.replace(r);
         let pending_git = self.git_task.take();
-        let place = target.map_or(Place::Split { vertical: true }, Place::Window);
-        self.list_target = Some(place);
+        let place = match target {
+            Some(index) => Place::Window {
+                index,
+                buffer: self.windows[index].buffer,
+            },
+            None => Place::Split { vertical: true },
+        };
         self.open_result();
         if self.git_task.is_none() {
             // Nothing in flight from this entry: the earlier task, if any,
             // still delivers its own way.
             self.git_task = pending_git;
-            self.list_target = None;
+        } else {
+            // Set after `open_result`, whose `start_git_task` clears it: the
+            // target belongs to this task only.
+            self.list_target = Some(place);
         }
         if self.mode == Mode::Results {
             // The entry opened another list right away: show it as a buffer
             // too, beside this one.
-            self.list_target = None;
             if let Some(next) = self.results.take() {
                 if list_window < self.windows.len() && self.active_window != list_window {
                     self.focus_pane_buffer(list_window);
@@ -349,6 +368,14 @@ impl Editor {
     /// A git task (`show_commit_diff`, ...) finished that an entry of a list
     /// buffer started: open its list as a buffer where that entry said.
     /// Hands the list back when no list buffer is waiting for it.
+    /// Starts waiting on a git task. A list buffer waiting for an earlier
+    /// task's list (`list_target`) no longer gets one: this task was not
+    /// started from it.
+    pub fn start_git_task(&mut self, rx: crate::git_tools::GitTask) {
+        self.git_task = Some(rx);
+        self.list_target = None;
+    }
+
     pub fn deliver_to_list_buffer(&mut self, r: Results) -> Option<Results> {
         let Some(place) = self.list_target.take() else {
             return Some(r);

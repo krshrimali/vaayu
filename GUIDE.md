@@ -77,7 +77,7 @@ Visual lines.
 detail pane shows the thread, the code when commented and, if it changed,
 the code there now. `o` cycles open → needs attention → resolved → all;
 `e` edits, `r` replies, `R` resolves (saved at once), `d` deletes after a
-`y`/`n` confirmation, `m` moves (then `,rm` on the new lines), `A` sends the
+`y`/`n` confirmation, `m` moves (then `,rm` on the new lines, or Esc to cancel), `A` sends the
 selection to the review agent, and `s` lists reviews. `?` shows all keys.
 
 A folder can hold any number of reviews. `:reviews` / `,rs` lists them:
