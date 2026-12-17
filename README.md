@@ -72,7 +72,7 @@ Hover (`K`), go to definition (`gd`), completion, inline diagnostics, rename,
 code actions, formatting and an outline sidebar (`,lo`). rust-analyzer, pylsp or
 pyright, gopls, clangd, typescript-language-server and others start on their own
 when they are installed.
-Tree-sitter highlights Rust, Python, JavaScript, TypeScript, Go, C, Bash, JSON,
+Tree-sitter highlights Rust, Python, JavaScript, TypeScript, Go, C, CUDA, Bash, JSON,
 TOML, YAML, Lua, CSS, HTML and more.
 
 <p align="center"><img src="docs/media/lsp.gif" alt="Hover docs for prevailing_direction, gd to its definition, the outline sidebar, completion after beaufort::co, and an inline E0308 type error" width="100%"></p>

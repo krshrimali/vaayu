@@ -18,6 +18,7 @@ pub enum Lang {
     Tsx,
     Go,
     C,
+    Cuda,
     Bash,
     Json,
     Toml,
@@ -40,6 +41,7 @@ pub fn lang_for_fence(name: &str) -> Option<Lang> {
         "tsx" => "tsx",
         "go" | "golang" => "go",
         "c" => "c",
+        "cuda" | "cu" | "cuh" => "cu",
         "bash" | "sh" | "shell" | "zsh" => "sh",
         "json" => "json",
         "toml" => "toml",
@@ -61,6 +63,7 @@ pub fn lang_for_extension(ext: &str) -> Option<Lang> {
         "tsx" => Lang::Tsx,
         "go" => Lang::Go,
         "c" | "h" => Lang::C,
+        "cu" | "cuh" => Lang::Cuda,
         "sh" | "bash" | "zsh" => Lang::Bash,
         "json" | "jsonc" => Lang::Json,
         "toml" => Lang::Toml,
@@ -83,6 +86,7 @@ fn ts_language(lang: Lang) -> Language {
         Lang::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
         Lang::Go => tree_sitter_go::LANGUAGE.into(),
         Lang::C => tree_sitter_c::LANGUAGE.into(),
+        Lang::Cuda => tree_sitter_cuda::LANGUAGE.into(),
         Lang::Bash => tree_sitter_bash::LANGUAGE.into(),
         Lang::Json => tree_sitter_json::LANGUAGE.into(),
         Lang::Toml => tree_sitter_toml_ng::LANGUAGE.into(),
@@ -209,6 +213,53 @@ fn keywords(lang: Lang) -> &'static [&'static str] {
             "struct", "union", "enum", "typedef", "if", "else", "for", "while", "do", "switch",
             "case", "default", "break", "continue", "return", "goto", "static", "const", "extern",
             "sizeof", "volatile", "inline", "NULL",
+        ],
+        Lang::Cuda => &[
+            "struct",
+            "union",
+            "enum",
+            "typedef",
+            "if",
+            "else",
+            "for",
+            "while",
+            "do",
+            "switch",
+            "case",
+            "default",
+            "break",
+            "continue",
+            "return",
+            "goto",
+            "static",
+            "const",
+            "extern",
+            "sizeof",
+            "volatile",
+            "inline",
+            "class",
+            "namespace",
+            "template",
+            "typename",
+            "using",
+            "public",
+            "private",
+            "protected",
+            "new",
+            "delete",
+            "this",
+            "true",
+            "false",
+            "__host__",
+            "__device__",
+            "__global__",
+            "__shared__",
+            "__constant__",
+            "__managed__",
+            "__forceinline__",
+            "__noinline__",
+            "__launch_bounds__",
+            "__restrict__",
         ],
         Lang::Bash => &[
             "if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case",
@@ -1088,6 +1139,33 @@ mod added_language_tests {
         assert!(classes.contains(&HlClass::Keyword), "{classes:?}");
         assert!(classes.contains(&HlClass::Number), "{classes:?}");
         assert!(classes.contains(&HlClass::String), "{classes:?}");
+    }
+    #[test]
+    fn cuda_parses_and_highlights_kernel_code() {
+        let text = "// kernel\n__global__ void add(int *x) { __shared__ int n; x[0] = 42; }\nint main() { add<<<1, 1>>>(nullptr); }\n";
+        let mut syn = Syntax::new(Lang::Cuda).unwrap();
+        syn.reparse(Rc::from(text));
+        assert!(!syn.tree.as_ref().unwrap().root_node().has_error());
+        let spans: Vec<_> = syn.spans_in(0, text.len()).collect();
+        for token in ["__global__", "__shared__"] {
+            assert!(
+                spans
+                    .iter()
+                    .any(|&(start, end, class)| &text[start..end] == token
+                        && class == HlClass::Keyword),
+                "{token}: {spans:?}"
+            );
+        }
+        assert!(spans.iter().any(|&(_, _, c)| c == HlClass::Comment));
+        assert!(spans.iter().any(|&(_, _, c)| c == HlClass::Number));
+    }
+
+    #[test]
+    fn cuda_extensions_and_fences_are_recognized() {
+        assert_eq!(lang_for_extension("cu"), Some(Lang::Cuda));
+        assert_eq!(lang_for_extension("cuh"), Some(Lang::Cuda));
+        assert_eq!(lang_for_fence("cuda"), Some(Lang::Cuda));
+        assert_eq!(lang_for_fence("CUH"), Some(Lang::Cuda));
     }
     #[test]
     fn new_languages_are_reachable_by_their_common_file_extensions() {
