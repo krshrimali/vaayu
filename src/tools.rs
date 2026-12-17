@@ -50,7 +50,7 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "clangd",
-        lang: "c/cpp",
+        lang: "c/cpp/cuda",
         exe: "clangd",
         install: "your OS package manager, e.g. apt install clangd / brew install llvm",
     },

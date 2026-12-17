@@ -18,6 +18,7 @@ pub enum Lang {
     Tsx,
     Go,
     C,
+    Cuda,
     Bash,
     Json,
     Toml,
@@ -40,6 +41,7 @@ pub fn lang_for_fence(name: &str) -> Option<Lang> {
         "tsx" => "tsx",
         "go" | "golang" => "go",
         "c" => "c",
+        "cuda" | "cu" | "cuh" => "cu",
         "bash" | "sh" | "shell" | "zsh" => "sh",
         "json" => "json",
         "toml" => "toml",
@@ -61,6 +63,7 @@ pub fn lang_for_extension(ext: &str) -> Option<Lang> {
         "tsx" => Lang::Tsx,
         "go" => Lang::Go,
         "c" | "h" => Lang::C,
+        "cu" | "cuh" => Lang::Cuda,
         "sh" | "bash" | "zsh" => Lang::Bash,
         "json" | "jsonc" => Lang::Json,
         "toml" => Lang::Toml,
@@ -83,6 +86,7 @@ fn ts_language(lang: Lang) -> Language {
         Lang::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
         Lang::Go => tree_sitter_go::LANGUAGE.into(),
         Lang::C => tree_sitter_c::LANGUAGE.into(),
+        Lang::Cuda => tree_sitter_cuda::LANGUAGE.into(),
         Lang::Bash => tree_sitter_bash::LANGUAGE.into(),
         Lang::Json => tree_sitter_json::LANGUAGE.into(),
         Lang::Toml => tree_sitter_toml_ng::LANGUAGE.into(),
@@ -209,6 +213,95 @@ fn keywords(lang: Lang) -> &'static [&'static str] {
             "struct", "union", "enum", "typedef", "if", "else", "for", "while", "do", "switch",
             "case", "default", "break", "continue", "return", "goto", "static", "const", "extern",
             "sizeof", "volatile", "inline", "NULL",
+        ],
+        // CUDA is C++ plus execution-space and memory-space qualifiers: C's
+        // keywords, then C++'s, then the CUDA `__x__` extensions.
+        Lang::Cuda => &[
+            "int",
+            "char",
+            "float",
+            "double",
+            "void",
+            "long",
+            "short",
+            "unsigned",
+            "signed",
+            "struct",
+            "union",
+            "enum",
+            "typedef",
+            "if",
+            "else",
+            "for",
+            "while",
+            "do",
+            "switch",
+            "case",
+            "default",
+            "break",
+            "continue",
+            "return",
+            "goto",
+            "static",
+            "const",
+            "extern",
+            "sizeof",
+            "volatile",
+            "inline",
+            "NULL",
+            "bool",
+            "true",
+            "false",
+            "nullptr",
+            "class",
+            "namespace",
+            "template",
+            "typename",
+            "using",
+            "public",
+            "private",
+            "protected",
+            "virtual",
+            "override",
+            "final",
+            "friend",
+            "operator",
+            "new",
+            "delete",
+            "this",
+            "auto",
+            "constexpr",
+            "consteval",
+            "constinit",
+            "decltype",
+            "explicit",
+            "mutable",
+            "noexcept",
+            "static_assert",
+            "static_cast",
+            "dynamic_cast",
+            "const_cast",
+            "reinterpret_cast",
+            "throw",
+            "try",
+            "catch",
+            "co_await",
+            "co_return",
+            "co_yield",
+            "concept",
+            "requires",
+            "thread_local",
+            "__global__",
+            "__device__",
+            "__host__",
+            "__shared__",
+            "__constant__",
+            "__managed__",
+            "__grid_constant__",
+            "__noinline__",
+            "__forceinline__",
+            "__restrict__",
+            "__launch_bounds__",
         ],
         Lang::Bash => &[
             "if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case",
@@ -1088,6 +1181,38 @@ mod added_language_tests {
         assert!(classes.contains(&HlClass::Keyword), "{classes:?}");
         assert!(classes.contains(&HlClass::Number), "{classes:?}");
         assert!(classes.contains(&HlClass::String), "{classes:?}");
+    }
+    #[test]
+    fn cuda_parses_kernels_and_highlights_qualifiers() {
+        let text = "// kernel\n__global__ void add(float *x, int n) {\n  __shared__ float t[256];\n  const char *s = \"hi\";\n}\nint main() { add<<<1, 256>>>(nullptr, 3); }\n";
+        let mut syn = Syntax::new(Lang::Cuda).unwrap();
+        syn.reparse(Rc::from(text));
+        assert!(!syn.tree.as_ref().unwrap().root_node().has_error());
+        let spans: Vec<_> = syn.spans_in(0, text.len()).collect();
+        let class_of = |word: &str| {
+            let at = text.find(word).unwrap();
+            spans
+                .iter()
+                .find(|(s, e, _)| *s <= at && at < *e)
+                .map(|(_, _, c)| *c)
+        };
+        assert_eq!(class_of("// kernel"), Some(HlClass::Comment));
+        assert_eq!(class_of("__global__"), Some(HlClass::Keyword));
+        assert_eq!(class_of("__shared__"), Some(HlClass::Keyword));
+        assert_eq!(class_of("\"hi\""), Some(HlClass::String));
+        assert_eq!(class_of("256"), Some(HlClass::Number));
+        assert_eq!(class_of("nullptr"), Some(HlClass::Keyword));
+        // Kernels are ordinary function definitions, so `af`/`]f`, folds,
+        // sticky scroll and breadcrumbs pick them up.
+        let fns = syn.node_starts(&["function_definition"]);
+        assert_eq!(fns.len(), 2, "{fns:?}");
+    }
+    #[test]
+    fn cuda_is_reachable_by_extension_and_fence() {
+        assert_eq!(lang_for_extension("cu"), Some(Lang::Cuda));
+        assert_eq!(lang_for_extension("cuh"), Some(Lang::Cuda));
+        assert_eq!(lang_for_fence("cuda"), Some(Lang::Cuda));
+        assert_eq!(lang_for_fence("cu"), Some(Lang::Cuda));
     }
     #[test]
     fn new_languages_are_reachable_by_their_common_file_extensions() {

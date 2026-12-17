@@ -46,6 +46,7 @@ tree-sitter-css = "0.25.0"
 tree-sitter-html = "0.23.2"
 tree-sitter-vim = "0.4.0"
 tree-sitter-solidity = "1.2.13"
+tree-sitter-cuda = "0.21.2"
 notify = "8"
 merman = { version = "=0.8.0", default-features = false, features = ["all-diagrams", "ascii", "png", "layout-cytoscape"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico"] }
