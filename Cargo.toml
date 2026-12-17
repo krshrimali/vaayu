@@ -54,6 +54,7 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 getrandom = "0.3"
 signal-hook = "0.3"
+tree-sitter-cuda = "0.21.2"
 
 [dev-dependencies]
 png = "0.18"

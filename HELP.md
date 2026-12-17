@@ -899,7 +899,7 @@ Variables: TM_FILENAME, TM_FILENAME_BASE, TM_FILEPATH, TM_DIRECTORY,
 TM_LINE_NUMBER, TM_CURRENT_LINE.
 Search supports backreferences, lookaround, \v/\V/\m/\M and \c/\C.
 Complex patterns have a backtracking limit; search/substitution report failures.
-Syntax highlighting: Rust, Python, JavaScript/JSX, TypeScript/TSX, Go, C,
+Syntax highlighting: Rust, Python, JavaScript/JSX, TypeScript/TSX, Go, C, CUDA,
 Bash, JSON, TOML, YAML, Lua, Vim, CSS, HTML, Solidity (by file extension;
 comment/string/number classes are generic across all of them, keywords
 are per-language). No dedicated grammar exists yet for Markdown (its own
