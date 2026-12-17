@@ -460,10 +460,12 @@ fn dispatch_editor_event(ed: &mut Editor, ev: Event) -> Option<(u16, u16)> {
     }
     if let Event::Paste(text) = &ev {
         ed.insert_paste(text);
+        ed.report_refused_edit(false);
         return None;
     }
     if let Event::Mouse(m) = ev {
         mouse::handle(ed, m);
+        ed.report_refused_edit(false);
         return None;
     }
     if let Event::Key(k) = ev {

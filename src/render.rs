@@ -996,6 +996,16 @@ pub fn prepare_view(ed: &mut Editor, cols: usize, rows: usize) {
         .iter()
         .zip(&rects)
         .find_map(|(w, r)| w.outline.then_some(r.height));
+    // A `/` query is typed only while the outline has focus: a click or a
+    // command that moved focus elsewhere drops it the way Esc does, so its
+    // prompt doesn't linger in the sidebar.
+    let outline_focused = ed.active_outline();
+    if let Some(o) = ed.outline.as_mut().filter(|o| o.search_input.is_some()) {
+        if !outline_focused {
+            o.search_input = None;
+            o.cursor = o.search_origin;
+        }
+    }
     if let (Some(h), Some(o)) = (outline_h, ed.outline.as_mut()) {
         // A `/` prompt covers the last row.
         let h = if o.search_input.is_some() && h > 1 {

@@ -1645,14 +1645,7 @@ impl Editor {
             }
         }
         self.feed_key_inner(key);
-        // A read-only buffer (a list opened as a buffer) refused an edit:
-        // say so the way Vim does, and don't stay in Insert mode on it.
-        if self.buf().take_refused_edit() || (self.buf().readonly && self.mode == Mode::Insert) {
-            if self.mode == Mode::Insert {
-                self.enter_normal();
-            }
-            self.set_message("E21: Cannot make changes, 'modifiable' is off");
-        }
+        self.report_refused_edit(true);
         crate::multicursor::after_key(self);
         self.maybe_dismiss_float();
         // Marks, the jumplist, and background windows' cached cursors live on
@@ -1972,6 +1965,27 @@ impl Editor {
         // that ever defers anything) -- catches up whatever arrived
         // while frozen, every time Insert mode could have just ended.
         self.flush_deferred_diagnostics();
+    }
+
+    /// A read-only buffer (a list opened as a buffer) refused an edit: say
+    /// so the way Vim does, and don't stay in Insert mode on it. Called
+    /// after every key, paste and mouse event, so the message belongs to
+    /// the input that caused it. Every buffer's flag is drained, so an
+    /// edit refused in a background buffer can't surface on a later key.
+    /// A click that only lands in a list buffer while in Insert mode
+    /// (`by_key` false) leaves Insert quietly: nothing was refused.
+    pub fn report_refused_edit(&mut self, by_key: bool) {
+        let mut refused = false;
+        for b in &self.buffers {
+            refused |= b.take_refused_edit();
+        }
+        let insert_here = self.buf().readonly && self.mode == Mode::Insert;
+        if insert_here {
+            self.enter_normal();
+        }
+        if refused || (insert_here && by_key) {
+            self.set_message("E21: Cannot make changes, 'modifiable' is off");
+        }
     }
 
     pub fn insert_paste(&mut self, text: &str) {
