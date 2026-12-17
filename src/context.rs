@@ -194,6 +194,7 @@ fn fence_lang(path: Option<&std::path::Path>) -> String {
         "go" => "go",
         "c" | "h" => "c",
         "cc" | "cpp" | "cxx" | "hpp" | "hh" | "hxx" => "cpp",
+        "cu" | "cuh" => "cuda",
         "cs" => "csharp",
         "java" => "java",
         "kt" | "kts" => "kotlin",

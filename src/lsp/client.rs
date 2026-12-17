@@ -122,7 +122,7 @@ pub fn candidates_for(lang: &str) -> Vec<Vec<String>> {
             vec![vec!["typescript-language-server", "--stdio"]]
         }
         "go" => vec![vec!["gopls"]],
-        "c" | "cpp" => vec![vec!["clangd"]],
+        "c" | "cpp" | "cuda" => vec![vec!["clangd"]],
         "lua" => vec![vec!["lua-language-server"]],
         "bash" => vec![vec!["bash-language-server", "start"]],
         "json" => vec![vec!["vscode-json-language-server", "--stdio"]],
@@ -149,6 +149,7 @@ pub fn lang_id_for_extension(ext: &str) -> Option<&'static str> {
         "go" => "go",
         "c" | "h" => "c",
         "cpp" | "cc" | "cxx" | "hpp" | "hh" => "cpp",
+        "cu" | "cuh" => "cuda",
         "lua" => "lua",
         "sh" | "bash" => "bash",
         "json" | "jsonc" => "json",

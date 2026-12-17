@@ -205,6 +205,8 @@ fn indexable(name: &str) -> bool {
             | "hh"
             | "hpp"
             | "hxx"
+            | "cu"
+            | "cuh"
             | "m"
             | "mm"
             | "cs"
@@ -399,6 +401,8 @@ pub fn scan(text: &str, ext: &str) -> Vec<(String, usize, usize, Kind)> {
             | "hh"
             | "hpp"
             | "hxx"
+            | "cu"
+            | "cuh"
             | "java"
             | "cs"
             | "m"
@@ -597,6 +601,21 @@ mod tests {
 
     fn has(found: &[(String, Kind)], name: &str, kind: Kind) -> bool {
         found.iter().any(|(n, k)| n == name && *k == kind)
+    }
+
+    #[test]
+    fn cuda_sources_are_indexed_like_c_family() {
+        assert!(indexable("kernels.cu") && indexable("kernels.cuh"));
+        let src = "struct Grid { int n; };\n__global__ void saxpy(float a, float *x) {\n}\n";
+        let f = names(src, "cu");
+        assert!(has(&f, "Grid", Kind::Type), "{f:?}");
+        assert!(has(&f, "saxpy", Kind::Function), "{f:?}");
+        assert_eq!(crate::lsp::lang_id_for_extension("cu"), Some("cuda"));
+        assert_eq!(crate::lsp::lang_id_for_extension("cuh"), Some("cuda"));
+        assert_eq!(
+            crate::lsp::client::candidates_for("cuda"),
+            vec![vec!["clangd".to_string()]]
+        );
     }
 
     #[test]

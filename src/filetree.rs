@@ -2691,6 +2691,7 @@ pub fn icon(
         "c" => ("\u{e61e}", rgb(0x59, 0x9e, 0xff)),
         "h" | "hpp" | "hh" => ("\u{f0fd}", rgb(0xa0, 0x74, 0xc4)),
         "cpp" | "cc" | "cxx" => ("\u{e61d}", rgb(0x51, 0x9a, 0xba)),
+        "cu" | "cuh" => ("\u{e64b}", rgb(0x76, 0xb9, 0x00)),
         "java" => ("\u{e738}", rgb(0xcc, 0x3e, 0x44)),
         "kt" | "kts" => ("\u{e634}", rgb(0x7f, 0x52, 0xff)),
         "scala" => ("\u{e737}", rgb(0xcc, 0x3e, 0x44)),

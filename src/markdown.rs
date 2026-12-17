@@ -633,6 +633,7 @@ fn start_tag(b: &mut Builder, tag: Tag) {
                     "javascript" => "js",
                     "typescript" => "ts",
                     "shell" => "sh",
+                    "cuda" => "cu",
                     s => s,
                 });
                 if !lang.is_empty() {
