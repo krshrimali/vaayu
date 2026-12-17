@@ -11474,7 +11474,7 @@ fn move_and_copy_commands() {
 #[test]
 fn sort_command_variants() {
     let mut e = editor("banana\napple\ncherry\n");
-    crate::command::run_ex(&mut e, "sort");
+    keys(&mut e, ":sort\n");
     assert_eq!(e.buf().rope.to_string(), "apple\nbanana\ncherry\n");
     crate::command::run_ex(&mut e, "sort!"); // reverse
     assert_eq!(e.buf().rope.to_string(), "cherry\nbanana\napple\n");
@@ -11496,7 +11496,7 @@ fn sort_command_variants() {
     assert_eq!(e.buf().rope.to_string(), "apple\nBanana\nCherry\n");
     // A file with no trailing newline keeps it that way after sorting.
     let mut e = editor("c\nb\na");
-    crate::command::run_ex(&mut e, "sort");
+    keys(&mut e, ":sort\n");
     assert_eq!(e.buf().rope.to_string(), "a\nb\nc");
 }
 #[test]
@@ -16124,6 +16124,17 @@ fn outline_slash_searches_symbols_and_n_repeats() {
     assert_eq!(e.outline.as_ref().unwrap().cursor, 0);
     keys(&mut e, "/zzz\n");
     assert!(e.message.contains("Pattern not found"), "{}", e.message);
+    // Leaving the outline mid-query drops it like Esc: no prompt lingers.
+    keys(&mut e, "/del");
+    assert_eq!(e.outline.as_ref().unwrap().cursor, 3);
+    let other = (0..e.windows.len())
+        .find(|&i| !e.windows[i].outline)
+        .unwrap();
+    e.focus_window(other);
+    crate::render::prepare_view(&mut e, 120, 24);
+    let o = e.outline.as_ref().unwrap();
+    assert!(o.search_input.is_none(), "the half-typed query is dropped");
+    assert_eq!(o.cursor, 0, "the cursor goes back to where it started");
 }
 
 #[test]
@@ -16327,4 +16338,37 @@ fn a_list_for_a_window_that_changed_opens_in_a_new_split() {
     assert_eq!(e.buf().name(), "[Late list]");
     assert_eq!(e.windows.len(), 2, "it splits instead of replacing a pane");
     assert!(e.windows.iter().any(|w| w.buffer == code));
+}
+
+#[test]
+fn a_refused_edit_in_a_list_buffer_keeps_registers_and_reports_at_once() {
+    use crate::results::{Entry, Results};
+    let mut e = editor("code\n");
+    e.screen_rows = 24;
+    e.screen_cols = 120;
+    e.show_results(Results::new(
+        "L",
+        vec![Entry::text("one"), Entry::text("two")],
+    ));
+    e.feed_key(Key::Ctrl('w'));
+    keys(&mut e, "v");
+    keys(&mut e, "ggyyjddx");
+    assert_eq!(
+        e.registers.get(None).unwrap().text,
+        "one\n",
+        "a refused delete must not clobber the register"
+    );
+    keys(&mut e, ":%s/o/X/g\n");
+    assert!(e.message.contains("E21"), "{}", e.message);
+    assert_eq!(e.buf().line_text(0), "one");
+    // A paste is refused and reported by the paste itself, not by the
+    // next, unrelated key.
+    e.set_message("");
+    e.insert_paste("pasted");
+    e.report_refused_edit(false);
+    assert!(e.message.contains("E21"), "{}", e.message);
+    e.set_message("");
+    keys(&mut e, "j");
+    assert!(!e.message.contains("E21"), "{}", e.message);
+    assert_eq!(e.buf().line_text(0), "one");
 }
