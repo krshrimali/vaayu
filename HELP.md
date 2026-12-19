@@ -432,8 +432,9 @@ Ctrl-W o / :only       Keep active pane
                        alt text and paths appear. Tables use text fallback.
                        Mermaid fences render local diagrams. Graphics-capable
                        terminals use themed PNGs; others use Unicode. In either
-                       preview: j/k, arrows or mouse wheel scroll; Ctrl-D/U page,
-                       g/G top/end. The wheel scrolls the pane under the pointer.
+                       preview: j/k, arrows or mouse wheel scroll; Ctrl-D/U half page,
+                       Ctrl-F/B or PageDown/Up full page, gg/G top/end. The wheel
+                       scrolls the pane under the pointer.
                        h/l pan wide images/diagrams. +/- zoom graphics;
                        0 resets zoom/pan. q closes. Config mermaid_preview:
                        auto (default), unicode, kitty (force graphics), off.

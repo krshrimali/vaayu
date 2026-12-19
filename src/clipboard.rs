@@ -146,10 +146,14 @@ pub fn paste() -> Option<String> {
         return None;
     }
     let local = if is_ssh() { None } else { local_paste() };
-    local.or_else(|| {
+    let text = local.or_else(|| {
         WEB.get()
             .and_then(|web| web.mirror.lock().unwrap_or_else(|e| e.into_inner()).clone())
-    })
+    })?;
+    // The source app's own line endings (CRLF, or a lone CR) must become
+    // `\n` before a `p`/`P` paste reaches the buffer, which holds `\n`-only
+    // text everywhere else.
+    Some(crate::buffer::normalize_pasted_eol(&text))
 }
 
 /// The primary selection (the text last selected anywhere), for
@@ -177,7 +181,8 @@ pub fn paste_primary() -> Option<String> {
         .output()
         .ok()?;
     let text = String::from_utf8(output.stdout).ok()?;
-    (output.status.success() && !text.is_empty()).then_some(text)
+    (output.status.success() && !text.is_empty())
+        .then(|| crate::buffer::normalize_pasted_eol(&text))
 }
 
 fn local_paste() -> Option<String> {

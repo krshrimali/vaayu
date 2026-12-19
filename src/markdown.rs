@@ -37,6 +37,8 @@ pub struct Preview {
     pub scroll: usize,
     pub left: usize,
     pub zoom: u16,
+    /// Set by a lone `g`, awaiting the second one (vim's `gg`, top of file).
+    pub pending_g: bool,
     seq: Option<u64>,
     width: Option<usize>,
     revision: (u64, u64),
@@ -69,6 +71,7 @@ impl Preview {
             scroll: 0,
             left: 0,
             zoom: 100,
+            pending_g: false,
             seq: None,
             width: None,
             revision: (0, 0),

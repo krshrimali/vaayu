@@ -74,6 +74,31 @@ fn normalize_content(raw: &str) -> (String, FileFormat, bool) {
     (content, ff, bom)
 }
 
+/// Normalizes `\r\n` and lone `\r` to `\n` in text arriving from outside the
+/// buffer (a paste, from the terminal or the system clipboard): the rope
+/// always holds `\n`-only text (see `FileFormat` above), so foreign line
+/// endings must be converted before insertion or they linger as stray `\r`
+/// bytes that `line_len`/`line_text` quietly hide on screen but that still
+/// round-trip into the saved file as mixed line endings.
+pub fn normalize_pasted_eol(raw: &str) -> String {
+    if !raw.contains('\r') {
+        return raw.to_string();
+    }
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\r' {
+            if chars.peek() == Some(&'\n') {
+                chars.next();
+            }
+            out.push('\n');
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// The byte encoding of a file on disk. The rope always holds Rust `String`
 /// (UTF-8 internally); this records how to decode on load and re-encode on
 /// save so a latin1/UTF-16 file round-trips without corruption.
