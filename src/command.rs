@@ -2717,6 +2717,10 @@ pub fn run_ex(ed: &mut Editor, raw: &str) {
         "vpreview" => ed.split_window(true, true),
         "close" => ed.close_window(),
         "only" => {
+            // Every other pane's index disappears; drop any stale
+            // mouseover-slider/drag state that still names one of them.
+            ed.minimap_hover = None;
+            ed.minimap_drag = None;
             let survivor_window = ed.windows.get(ed.active_window).cloned();
             let survivor_terminal = survivor_window.as_ref().and_then(|w| w.terminal);
             let to_kill: Vec<u64> = ed

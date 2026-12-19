@@ -3623,6 +3623,24 @@ fn bracketed_paste_is_literal() {
     assert!(!e.should_quit);
 }
 #[test]
+fn bracketed_paste_normalizes_foreign_line_endings() {
+    // Pasted multi-line text often carries the source's own line endings
+    // (a browser, Word, or a Windows clipboard over SSH): CRLF or a lone
+    // CR. The rope holds `\n`-only text everywhere else (see
+    // `fileformat_detects_and_preserves_dos`), so a paste must normalize
+    // too, or a stray `\r` lingers -- hidden on screen by `line_len`'s own
+    // stripping, but still saved to disk as mixed line endings.
+    let mut e = editor("\n");
+    keys(&mut e, "i");
+    e.insert_paste("one\r\ntwo\r\nthree\n");
+    assert_eq!(e.buf().rope.to_string(), "one\ntwo\nthree\n\n");
+    // A lone CR (old-Mac paste) normalizes too.
+    let mut e2 = editor("\n");
+    keys(&mut e2, "i");
+    e2.insert_paste("a\rb\rc");
+    assert_eq!(e2.buf().rope.to_string(), "a\nb\nc\n");
+}
+#[test]
 fn bracketed_paste_in_command_mode_goes_to_the_command_line() {
     // Ctrl+Shift+V while typing `:e <path>` delivers the clipboard as a
     // bracketed paste; it must land in the command line, not the buffer.
@@ -10787,6 +10805,68 @@ fn injection_highlights_markdown_code_fence() {
     let mut e2 = editor("fn main() {}\n");
     e2.update_injections();
     assert!(e2.injection_spans.is_empty());
+    std::fs::remove_dir_all(root).ok();
+}
+#[test]
+fn markdown_preview_vim_bindings() {
+    // The preview previously had only a fraction of this codebase's usual
+    // vim pager bindings (bare `g` jumped to the top instead of requiring
+    // `gg`; no Ctrl-F/B or PageUp/PageDown full-page scroll). It should
+    // match the `pending_g` convention `quickfix_pane`/`outline`/`filetree`
+    // already use, plus the full-page keys those give a reader elsewhere.
+    let root = temp();
+    let file = root.join("doc.md");
+    // Headings are separate blocks, so each renders as its own preview
+    // line; plain adjacent text lines would merge into one flowed, wrapped
+    // paragraph and not actually overflow the pane.
+    let body: String = (0..200).map(|i| format!("# line {i}\n")).collect();
+    std::fs::write(&file, &body).unwrap();
+    let mut e = editor("");
+    e.open_file(file).unwrap();
+    e.terminal_rows = 24;
+    e.screen_cols = 80;
+    e.toggle_markdown_preview();
+    e.ensure_markdown_preview(e.screen_cols);
+    assert!(matches!(e.mode, Mode::MarkdownPreview));
+    let rows = e.terminal_rows.saturating_sub(2);
+    let last = e.markdown_preview.as_ref().unwrap().max_scroll(rows.max(1));
+    assert!(
+        last > rows * 2,
+        "a 200-heading file should overflow a 24-row preview by more than two pages (last={last}, rows={rows})"
+    );
+    let scroll = |e: &Editor| e.markdown_preview.as_ref().unwrap().scroll;
+
+    e.feed_key(Key::Char('G'));
+    assert_eq!(scroll(&e), last, "G jumps to the end");
+    e.feed_key(Key::Char('g'));
+    assert_eq!(scroll(&e), last, "a lone g must not jump to the top");
+    e.feed_key(Key::Char('x')); // any other key cancels the pending g
+    assert!(!e.markdown_preview.as_ref().unwrap().pending_g);
+    e.feed_key(Key::Char('g'));
+    e.feed_key(Key::Char('g'));
+    assert_eq!(scroll(&e), 0, "gg jumps to the top");
+
+    e.feed_key(Key::Ctrl('f'));
+    assert_eq!(
+        scroll(&e),
+        rows.min(last),
+        "Ctrl-F scrolls a full page down"
+    );
+    e.feed_key(Key::PageDown);
+    assert_eq!(
+        scroll(&e),
+        (rows * 2).min(last),
+        "PageDown scrolls another full page"
+    );
+    e.feed_key(Key::Ctrl('b'));
+    assert_eq!(scroll(&e), rows.min(last), "Ctrl-B scrolls a full page up");
+    e.feed_key(Key::PageUp);
+    assert_eq!(scroll(&e), 0, "PageUp scrolls back to the top");
+
+    e.feed_key(Key::End);
+    assert_eq!(scroll(&e), last, "End jumps to the end, like G");
+    e.feed_key(Key::Home);
+    assert_eq!(scroll(&e), 0, "Home jumps to the top, like gg");
     std::fs::remove_dir_all(root).ok();
 }
 #[test]

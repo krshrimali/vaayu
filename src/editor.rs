@@ -2055,6 +2055,13 @@ impl Editor {
             }
             return;
         }
+        // Foreign line endings (CRLF, or a lone CR from an old-Mac source)
+        // must become `\n` before they reach the rope, which holds `\n`-only
+        // text everywhere else -- a stray `\r` otherwise lingers invisibly
+        // (hidden on screen by `line_len`'s own stripping) and corrupts the
+        // file with mixed line endings on save.
+        let text = crate::buffer::normalize_pasted_eol(text);
+        let text = text.as_str();
         self.buf_mut().begin_edit();
         let (l, c) = self.cursor();
         let start = self.buf().char_idx(l, c);

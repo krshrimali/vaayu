@@ -655,6 +655,12 @@ impl Editor {
         if self.windows.len() <= 1 {
             return;
         }
+        // `minimap_hover`/`minimap_drag` hold a plain pane index; closing a
+        // pane shifts every later one down, so a stale index could label
+        // the wrong pane's minimap as hovered (or, mid-drag, scroll it)
+        // until the next mouse move recomputes it.
+        self.minimap_hover = None;
+        self.minimap_drag = None;
         let closed = self.active_window;
         if kill {
             if let Some(id) = self.windows[closed].terminal {

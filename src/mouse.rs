@@ -1915,6 +1915,58 @@ mod tests {
     }
 
     #[test]
+    fn closing_a_pane_drops_stale_minimap_hover_and_drag_state() {
+        // `minimap_hover`/`minimap_drag` name a pane by plain index. Closing
+        // an earlier pane shifts every later one down, so a leftover index
+        // would, without a mouse move to refresh it, now point at whatever
+        // pane slid into that slot -- the wrong pane's minimap would show
+        // as hovered (`minimap_show_slider = "mouseover"`), or mid-drag,
+        // the wrong pane would scroll.
+        let mut e = minimap_editor();
+        e.split_window(true, false); // pane 1
+        e.split_window(true, false); // pane 2
+        assert_eq!(e.windows.len(), 3);
+        // Hover/drag pane 1 (the middle pane), then close pane 0: pane 1
+        // (old index 1) shifts down to index 0, and pane 2 slides into the
+        // very slot the stale index still names.
+        e.minimap_hover = Some(1);
+        e.minimap_drag = Some(crate::minimap::Drag {
+            pane: 1,
+            grab: 0,
+            slider_h: 1,
+        });
+        e.close_pane(0, true);
+        assert_eq!(e.windows.len(), 2);
+        assert_eq!(
+            e.minimap_hover, None,
+            "a stale hover index must not linger onto a different pane"
+        );
+        assert_eq!(
+            e.minimap_drag, None,
+            "a stale drag index must not linger onto a different pane"
+        );
+    }
+
+    #[test]
+    fn only_drops_stale_minimap_hover_and_drag_state() {
+        let mut e = minimap_editor();
+        e.split_window(true, false);
+        e.minimap_hover = Some(1);
+        e.minimap_drag = Some(crate::minimap::Drag {
+            pane: 1,
+            grab: 0,
+            slider_h: 1,
+        });
+        crate::command::run_ex(&mut e, "only");
+        // A lone plain-buffer pane goes back to the implicit single-window
+        // state (see `remove_active_pane`'s own convention): `windows`
+        // itself is empty, not a 1-entry list.
+        assert!(e.windows.is_empty());
+        assert_eq!(e.minimap_hover, None);
+        assert_eq!(e.minimap_drag, None);
+    }
+
+    #[test]
     fn resting_on_a_word_waits_for_hover_only_with_mouse_hover_on() {
         let mut e = editor("alpha beta\n");
         e.screen_cols = 80;
